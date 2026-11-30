@@ -68,6 +68,7 @@ agentarts-instrumentation-inject
 |---|---|
 | `agentarts_agentops_apm_token` | 接入 token（必需） |
 | `agent_resource_id` | 智能体资源 ID（必需） |
+| `AGENTARTS_AGENT_NAME` | 调用链详情展示名（可选，写入 `gen_ai.agent.name`；不设时等于 `agent_resource_id`） |
 | `agentarts_agentops_apm_exporter_endpoint` | 接入网关（可选，默认 cn-southwest-2） |
 | `agentarts_agentops_otel_agent_apm_enable` | 显式 `false/0/off` 关闭上报 |
 | `AGENTARTS_TRACE_TOKEN` / `AGENTARTS_AGENT_ID` / `AGENTARTS_TRACE_ENDPOINT` | 0.1.x 旧名（兼容回退，已废弃） |
