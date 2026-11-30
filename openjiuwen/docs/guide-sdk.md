@@ -31,7 +31,7 @@
 pip install agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install agentarts-instrumentation-openjiuwen==0.1.0
+pip install agentarts-instrumentation-openjiuwen==0.1.1
 ```
 
 > 早期 alpha（0.1.0aN）为预发布版本，安装需加 `--pre`。

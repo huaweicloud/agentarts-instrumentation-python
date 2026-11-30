@@ -16,7 +16,7 @@ OpenJiuwen 语义包：向华为云 AgentArts（agent-ops）上报 openjiuwen / 
 pip install agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install agentarts-instrumentation-openjiuwen==0.1.0
+pip install agentarts-instrumentation-openjiuwen==0.1.1
 ```
 
 > 早期 alpha（0.1.0aN）属于预发布版本，安装时需加 `--pre`；0.1.0 起为稳定版，直接安装即可。
