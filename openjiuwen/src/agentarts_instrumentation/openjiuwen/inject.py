@@ -19,7 +19,7 @@ is registered (armed); otherwise it skips — no process startup is ever
 blocked. Credentials match the examples version (official access
 variables ``agentarts_agentops_apm_token`` / ``agent_resource_id`` etc.
 in the process environment, an env file referenced by
-``AGENTARTS_ENV_FILE``, or — by default — the host's own
+``agentarts_env_file``, or — by default — the host's own
 ``~/.jiuwenswarm/config/.env``; aligned with the console access guide
 2026-11-20; 0.1.x legacy names fall back).
 
@@ -95,12 +95,12 @@ _DEFAULT_ENDPOINT = DEFAULT_ENDPOINT
 
 
 def _default_env_file() -> str:
-    """Default env file when ``AGENTARTS_ENV_FILE`` is unset: the host's
+    """Default env file when ``agentarts_env_file`` is unset: the host's
     own official workspace env (jiuwenswarm ``~/.jiuwenswarm/config/.env``)
     — the official access variables can simply be appended to the file
     the host already loads. Parsed identically to a user-specified file
     (matched surrounding quotes are stripped), and replaced entirely by
-    ``AGENTARTS_ENV_FILE`` when that is set.
+    ``agentarts_env_file`` when that is set.
     """
     return str(Path.home() / ".jiuwenswarm" / "config" / ".env")
 

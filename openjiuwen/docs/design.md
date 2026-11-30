@@ -135,7 +135,7 @@ flowchart TD
 
 - **与原生栈的关系是"共存而非替换"**（§7.1）：SDK 与宿主主 exporter 挂同一全局 provider 双路并行；本地轨迹数据面（SpanRecordProcessor → SQLite）始终拿全量原件——分流发生在 provider，投影只作用于导出克隆（§7.5）；
 - **两代 OTLP exporter 是两个实例**：宿主原生 `otlp_grpc`（agent-core `build_span_exporter` 产物）不满足 AgentArts 契约；SDK 内层自行组装 **opentelemetry 官方包**的 gRPC exporter，只在其外做投影与缓冲包装；
-- 凭证三来源（进程环境变量 > `AGENTARTS_ENV_FILE` > 宿主默认 env 文件）在接入组装时解析，探针形态见 guide-probe.md §3。
+- 凭证三来源（进程环境变量 > `agentarts_env_file` > 宿主默认 env 文件）在接入组装时解析，探针形态见 guide-probe.md §3。
 
 仓库布局（uv workspace，仓库根目录平铺）：
 
