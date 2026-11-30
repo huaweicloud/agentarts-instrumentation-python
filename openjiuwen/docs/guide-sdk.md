@@ -26,13 +26,15 @@
 ## 2. 安装
 
 ```bash
-# 预览版（v0.1.0a2 起为单包自包含 wheel，无需再装 core）
-pip install \
-  https://github.com/huaweicloud/agentarts-instrumentation-python/releases/download/v0.1.0a6/agentarts_instrumentation_openjiuwen-0.1.0a6-py3-none-any.whl \
-  opentelemetry-exporter-otlp-proto-grpc   # gRPC 通道，AgentArts 网关必需
+# 预览版（PyPI；alpha 为预发布版本，pip 默认跳过，必须加 --pre）
+pip install --pre "agentarts-instrumentation-openjiuwen[grpc]"
+
+# 需要钉死版本时：
+pip install --pre "agentarts-instrumentation-openjiuwen[grpc]==0.1.0a6"
 ```
 
-> 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 gRPC exporter 必装。
+> 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 `[grpc]`
+> 这个可选依赖必装（基础包只带 HTTP exporter）。
 
 ## 3. 用法一：组装 exporter 并做连通性测试（推荐先跑）
 

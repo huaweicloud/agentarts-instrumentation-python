@@ -2,23 +2,35 @@
 
 OpenJiuwen 语义包：向华为云 AgentArts（agent-ops）上报 openjiuwen / jiuwenswarm 智能体的 Trace 数据。
 
-- 注册 `agentarts` 投影派生：openjiuwen 数据契约（`openjiuwen.*` 属性、span 命名形态）→ AgentArts `gen_ai.*` 平台语义（span.kind 派生、token/输入跨 span 聚合、AGENT 根状态升级、技能识别、显示名压缩等，详见 [docs/agentarts-semantics.md](docs/agentarts-semantics.md)）
+- 注册 `agentarts` 投影派生：openjiuwen 数据契约（`openjiuwen.*` 属性、span 命名形态）→ AgentArts `gen_ai.*` 平台语义（span.kind 派生、token/输入跨 span 聚合、AGENT 根状态升级、技能识别、显示名压缩等，详见
+  [docs/agentarts-semantics.md](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/agentarts-semantics.md)）
 - 提供 openjiuwen 宿主注入：包装 `init_observability(..., span_exporter_override=...)`，宿主原生导出已指向 AgentArts 网关时自动让位（防重复上报）
 - 对 openjiuwen **零 import 依赖**：只读取其属性数据契约，可与任意宿主版本共存
+- 投影只作用于**导出副本**：不改宿主 span，本地轨迹库等消费者不受影响
 
 ## 安装
 
 `agentarts-instrumentation-openjiuwen` 是**自包含发行包**：wheel 内已内嵌 `agentarts-instrumentation-core` 的全部模块（对其无 pip 依赖），安装这一个包即可，无需再装其他 SDK 包。
 
 ```bash
-pip install "agentarts-instrumentation-openjiuwen[grpc]"   # gRPC 为 AgentArts 接入网关必需
+# 当前为 alpha 预发布版本，pip 默认跳过，必须加 --pre
+pip install --pre "agentarts-instrumentation-openjiuwen[grpc]"
+
+# 需要钉死版本时：
+pip install --pre "agentarts-instrumentation-openjiuwen[grpc]==0.1.0a6"
 ```
 
-> 预览 wheel 直装：见 [Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases)（v0.1.0a2 起为单个自包含 wheel）。
+> 也可以从 [GitHub Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases) 下载单个自包含 wheel 直装（v0.1.0a2 起）。
+
+### 为什么带 `[grpc]`
+
+方括号是 pip 的**可选依赖（extras）**语法：基础包只安装 HTTP 协议 exporter，`[grpc]`
+会额外安装 `opentelemetry-exporter-otlp-proto-grpc`。AgentArts 接入网关目前只暴露 gRPC
+通道（HTTP 返回 404），因此这个 extra 是必需的。
 
 ## 快速开始
 
-方式一（standalone）：把 exporter 交给宿主的初始化钩子。
+方式一（显式集成）：把 exporter 交给宿主的初始化钩子。
 
 ```python
 import agentarts_instrumentation.openjiuwen  # 注册 agentarts 语义派生
@@ -46,7 +58,9 @@ init_observability(config, span_exporter_override=exporter)
 agentarts-instrumentation-inject
 ```
 
-> 两种形态的完整步骤、凭证配置与无数据排障，见 [SDK 形态使用指南](docs/guide-sdk.md) 与 [探针式安装器使用指南](docs/guide-probe.md)。
+> 两种形态的完整步骤、凭证配置与无数据排障，见
+> [SDK 形态使用指南](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-sdk.md) 与
+> [探针式安装器使用指南](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-probe.md)。
 
 ## 访问凭证
 
@@ -60,19 +74,26 @@ agentarts-instrumentation-inject
 | `agentarts_agentops_otel_agent_apm_enable` | 显式 `false/0/off` 关闭上报 |
 | `AGENTARTS_TRACE_TOKEN` / `AGENTARTS_AGENT_ID` / `AGENTARTS_TRACE_ENDPOINT` | 0.1.x 旧名（兼容回退，已废弃） |
 
-## 测试
+## 环境要求
 
-```bash
-uv run pytest openjiuwen/tests                     # 单元组（默认全跑）
-uv run pytest openjiuwen/tests/integration         # 需本地 agent-core checkout（AGENT_CORE_DIR）
-uv run pytest openjiuwen/tests/live                # 需真实平台凭证
-```
+- Python >= 3.10
+- 依赖：`opentelemetry-sdk`、`pydantic`；gRPC 通道见上文 `[grpc]`
 
 ## 文档
 
-- [SDK 形态使用指南](docs/guide-sdk.md)（显式集成）
-- [探针式安装器使用指南](docs/guide-probe.md)（.pth 注入；含机制与宿主兼容性实测）
-- [设计文档](docs/design.md)（架构与组件；§4.5 缓冲）
-- [AgentArts 语义映射规范](docs/agentarts-semantics.md)（§4.3 agentarts 派生与裁剪规则）
-- [接入指南](docs/接入指南.md)（逐步操作手册）
-- [Tutorial](docs/tutorial.md)
+- [SDK 形态使用指南](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-sdk.md)（显式集成）
+- [探针式安装器使用指南](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-probe.md)（.pth 注入；含机制与宿主兼容性实测）
+- [设计文档](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/design.md)（架构与组件；§4.5 缓冲）
+- [AgentArts 语义映射规范](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/agentarts-semantics.md)（§4.3 agentarts 派生与裁剪规则）
+
+## 开发与测试
+
+```bash
+uv run pytest openjiuwen/tests                 # 单元组（默认全跑）
+uv run pytest openjiuwen/tests/integration     # 需本地 agent-core checkout（AGENT_CORE_DIR）
+uv run pytest openjiuwen/tests/live            # 需真实平台凭证
+```
+
+## License
+
+Apache-2.0
