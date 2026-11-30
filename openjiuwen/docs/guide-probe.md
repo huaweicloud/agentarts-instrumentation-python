@@ -18,8 +18,8 @@ SDK 显式集成形态见 [guide-sdk.md](guide-sdk.md)。
 ## 2. 安装与注入（在宿主服务的 venv 内）
 
 ```bash
-# 1. 安装 SDK 包（自包含；alpha 为预发布版本，必须加 --pre）
-pip install --pre "agentarts-instrumentation-openjiuwen[grpc]"
+# 1. 安装 SDK 包（自包含；alpha 为预发布版本，必须加 --pre；gRPC exporter 已随包安装）
+pip install --pre agentarts-instrumentation-openjiuwen
 
 # 2. 写入 .pth（幂等，可重复执行）
 agentarts-instrumentation-inject

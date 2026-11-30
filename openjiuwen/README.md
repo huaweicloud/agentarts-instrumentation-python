@@ -14,19 +14,17 @@ OpenJiuwen 语义包：向华为云 AgentArts（agent-ops）上报 openjiuwen / 
 
 ```bash
 # 当前为 alpha 预发布版本，pip 默认跳过，必须加 --pre
-pip install --pre "agentarts-instrumentation-openjiuwen[grpc]"
+pip install --pre agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install --pre "agentarts-instrumentation-openjiuwen[grpc]==0.1.0a7"
+pip install --pre agentarts-instrumentation-openjiuwen==0.1.0a7
 ```
 
 > 也可以从 [GitHub Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases) 下载单个自包含 wheel 直装（v0.1.0a2 起）。
 
-### 为什么带 `[grpc]`
-
-方括号是 pip 的**可选依赖（extras）**语法：基础包只安装 HTTP 协议 exporter，`[grpc]`
-会额外安装 `opentelemetry-exporter-otlp-proto-grpc`。AgentArts 接入网关目前只暴露 gRPC
-通道（HTTP 返回 404），因此这个 extra 是必需的。
+gRPC exporter（`opentelemetry-exporter-otlp-proto-grpc`）已作为**必装依赖**随包安装：
+AgentArts 接入网关目前只暴露 gRPC 通道（HTTP 返回 404），无需再手动选择 extra。
+早期文档里的 `pkg[grpc]` 写法仍然可用（空 extra，等价于不带）。
 
 ## 快速开始
 
@@ -77,7 +75,7 @@ agentarts-instrumentation-inject
 ## 环境要求
 
 - Python >= 3.10
-- 依赖：`opentelemetry-sdk`、`pydantic`；gRPC 通道见上文 `[grpc]`
+- 依赖：`opentelemetry-sdk`、`pydantic`、HTTP/gRPC 两种 OTLP exporter（均已随包安装）
 
 ## 文档
 

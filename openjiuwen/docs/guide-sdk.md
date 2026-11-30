@@ -27,14 +27,14 @@
 
 ```bash
 # 预览版（PyPI；alpha 为预发布版本，pip 默认跳过，必须加 --pre）
-pip install --pre "agentarts-instrumentation-openjiuwen[grpc]"
+pip install --pre agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install --pre "agentarts-instrumentation-openjiuwen[grpc]==0.1.0a7"
+pip install --pre agentarts-instrumentation-openjiuwen==0.1.0a7
 ```
 
-> 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 `[grpc]`
-> 这个可选依赖必装（基础包只带 HTTP exporter）。
+> 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 gRPC exporter
+> 已作为必装依赖随包安装，无需再选 extra。
 
 ## 3. 用法一：组装 exporter 并做连通性测试（推荐先跑）
 

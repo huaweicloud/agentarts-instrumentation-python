@@ -25,6 +25,8 @@ classifiers = [
 dependencies = [
     "opentelemetry-sdk>=1.25,<2.0",
     "opentelemetry-exporter-otlp-proto-http>=1.25,<2.0",
+    # AgentArts 接入网关只开放 gRPC 通道（HTTP 返回 404），因此 gRPC exporter 必装。
+    "opentelemetry-exporter-otlp-proto-grpc>=1.25,<2.0",
     "pydantic>=2.5,<3",
 ]
 
@@ -35,7 +37,8 @@ Repository = "https://github.com/huaweicloud/agentarts-instrumentation-python"
 Issues = "https://github.com/huaweicloud/agentarts-instrumentation-python/issues"
 
 [project.optional-dependencies]
-grpc = ["opentelemetry-exporter-otlp-proto-grpc>=1.25,<2.0"]
+# 空 extra：兼容早期文档里的 `pkg[grpc]` 写法（gRPC exporter 已是必装依赖）。
+grpc = []
 test = ["pytest>=7"]
 
 [project.scripts]
