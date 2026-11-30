@@ -1,6 +1,8 @@
-name: Preview Release
-# Any v* tag produces a prerelease with the built wheels attached and
-# publishes the same self-contained wheel to PyPI (Trusted Publishing).
+name: Release
+# Any v* tag builds the self-contained wheel, attaches it to a GitHub
+# release and publishes it to PyPI (Trusted Publishing). Pre-release tags
+# (0.1.0a8 / 0.1.0b1 / 0.1.0rc1) create a GitHub prerelease; final tags
+# (0.1.0) create a regular release.
 #
 # agentarts-instrumentation-openjiuwen is a self-contained (fat) wheel that
 # bundles the core namespace modules — it is the only artifact users
@@ -35,13 +37,19 @@ jobs:
       - name: Build openjiuwen fat wheel
         run: |
           uv build openjiuwen --wheel
-      - name: Create prerelease
+      - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --prerelease \
-            --title "Preview $GITHUB_REF_NAME" \
-            --notes "Preview build from tag $GITHUB_REF_NAME. Install the single self-contained wheel: agentarts-instrumentation-openjiuwen (bundles agentarts-instrumentation-core)." \
+          set -euo pipefail
+          prerelease=""
+          case "$GITHUB_REF_NAME" in
+            # PEP 440 pre-release tags (0.1.0a8 / 0.1.0b1 / 0.1.0rc1) stay previews.
+            *a[0-9]*|*b[0-9]*|*rc[0-9]*) prerelease="--prerelease" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" $prerelease \
+            --title "Release $GITHUB_REF_NAME" \
+            --notes "Build from tag $GITHUB_REF_NAME. Install the single self-contained package: agentarts-instrumentation-openjiuwen (bundles agentarts-instrumentation-core)." \
             dist/*.whl
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

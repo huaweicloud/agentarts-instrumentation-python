@@ -26,13 +26,14 @@
 ## 2. 安装
 
 ```bash
-# 预览版（PyPI；alpha 为预发布版本，pip 默认跳过，必须加 --pre）
-pip install --pre agentarts-instrumentation-openjiuwen
+# 稳定版（PyPI）
+pip install agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install --pre agentarts-instrumentation-openjiuwen==0.1.0a8
+pip install agentarts-instrumentation-openjiuwen==0.1.0
 ```
 
+> 早期 alpha（0.1.0aN）为预发布版本，安装需加 `--pre`。
 > 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 gRPC exporter
 > 已作为必装依赖随包安装，无需再选 extra。
 

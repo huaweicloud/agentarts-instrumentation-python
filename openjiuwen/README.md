@@ -13,13 +13,13 @@ OpenJiuwen 语义包：向华为云 AgentArts（agent-ops）上报 openjiuwen / 
 `agentarts-instrumentation-openjiuwen` 是**自包含发行包**：wheel 内已内嵌 `agentarts-instrumentation-core` 的全部模块（对其无 pip 依赖），安装这一个包即可，无需再装其他 SDK 包。
 
 ```bash
-# 当前为 alpha 预发布版本，pip 默认跳过，必须加 --pre
-pip install --pre agentarts-instrumentation-openjiuwen
+pip install agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install --pre agentarts-instrumentation-openjiuwen==0.1.0a8
+pip install agentarts-instrumentation-openjiuwen==0.1.0
 ```
 
+> 早期 alpha（0.1.0aN）属于预发布版本，安装时需加 `--pre`；0.1.0 起为稳定版，直接安装即可。
 > 也可以从 [GitHub Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases) 下载单个自包含 wheel 直装（v0.1.0a2 起）。
 
 gRPC exporter（`opentelemetry-exporter-otlp-proto-grpc`）已作为**必装依赖**随包安装：
