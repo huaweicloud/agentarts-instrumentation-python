@@ -30,7 +30,7 @@
 pip install --pre "agentarts-instrumentation-openjiuwen[grpc]"
 
 # 需要钉死版本时：
-pip install --pre "agentarts-instrumentation-openjiuwen[grpc]==0.1.0a6"
+pip install --pre "agentarts-instrumentation-openjiuwen[grpc]==0.1.0a7"
 ```
 
 > 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 `[grpc]`
