@@ -17,7 +17,7 @@ OpenJiuwen 语义包：向华为云 AgentArts（agent-ops）上报 openjiuwen / 
 pip install --pre agentarts-instrumentation-openjiuwen
 
 # 需要钉死版本时：
-pip install --pre agentarts-instrumentation-openjiuwen==0.1.0a7
+pip install --pre agentarts-instrumentation-openjiuwen==0.1.0a8
 ```
 
 > 也可以从 [GitHub Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases) 下载单个自包含 wheel 直装（v0.1.0a2 起）。
