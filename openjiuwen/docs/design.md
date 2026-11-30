@@ -117,7 +117,7 @@ flowchart TD
         S2["SimpleSpanProcessor(SDK)"]
         T["TransformingSpanExporter<br/>克隆投影：属性注入 → agentarts 派生 → drop/rename/truncate<br/>None = 有意过滤整 span；异常 = 回退导出原始 span"]
         BUF["BufferedOtlpExporter<br/>有界队列：4096 span / 128MB 估算双限；满丢最老并告警"]
-        F["后台 flush 线程：32 条 / 10MB / 500ms 三阈值组批<br/>失败重试 5 次指数退避，耗尽才计为丢弃"]
+        F["后台 flush 线程：32 条 / 4MB / 500ms 三阈值组批<br/>失败重试 5 次指数退避，耗尽才计为丢弃"]
         S2 -->|"入队即返回"| T
         T --> BUF --> F
     end
@@ -192,7 +192,7 @@ class ExporterConfig(BaseModel):
     queue_size: int = Field(default=4096, ge=1)          # bounded queue capacity (count); evicts oldest when full
     queue_max_bytes: int = Field(default=134217728, ge=1024)  # bounded queue capacity (estimated bytes); same eviction
     batch_size: int = Field(default=32, ge=1)
-    batch_max_bytes: int = Field(default=10_000_000, ge=1) # estimated byte cap per batch; a would-overflow span starts the next batch, an oversized single span ships alone (never dropped)
+    batch_max_bytes: int = Field(default=4_000_000, ge=1)  # estimated byte cap per batch; a would-overflow span starts the next batch, an oversized single span ships alone (never dropped)
     flush_interval_ms: int = Field(default=500, ge=1)
     otlp_timeout_ms: int = Field(default=30000, ge=100)  # per-RPC timeout of the inner official exporter (incl. internal retries)
     export_attempts: int = Field(default=5, ge=1)          # total attempts per failed batch (exponential backoff 1/2/4/8s; drop only when exhausted)

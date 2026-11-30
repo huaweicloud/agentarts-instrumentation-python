@@ -338,7 +338,7 @@ class BufferedOtlpExporter(SpanExporter):
                 # Measured slow-link gateway outages lasted ~90s
                 # (2026-11-19: one trace lost 30 spans in two 3-failure
                 # streaks); default policy: 5 attempts x 30s RPC + ~15s
-                # backoff ~ 3 minutes of outage survival, and the 10MB
+                # backoff ~ 3 minutes of outage survival, and the 4MB
                 # batch byte cap keeps single requests transferable
                 # within the RPC timeout even on slow gateways.
                 time.sleep(min(2 ** (attempts - 1), 30))

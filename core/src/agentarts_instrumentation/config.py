@@ -79,9 +79,9 @@ class ExporterConfig(BaseModel):
             adding the next span would exceed it — count, bytes and
             flush_interval, whichever fires first. A single span larger
             than the cap is sent alone (never dropped): the cap is a
-            splitting granularity, not a request limit. Default 10MB —
+            splitting granularity, not a request limit. Default 4MB —
             the gateway's request-size headroom (requirement: batches
-            stay ≤10MB).
+            stay ≤4MB).
         flush_interval_ms: Background flush interval.
         otlp_timeout_ms: Per-RPC timeout of the inner official exporter
             (total deadline including its internal retries). Measured
@@ -95,7 +95,7 @@ class ExporterConfig(BaseModel):
             then capped at 30s) and only counts as dropped when
             exhausted. Default 5 × 30s RPC + ~15s backoff ≈ 3 minutes
             of outage survival (measured gateway outages up to ~90s;
-            the 10MB byte-capped batches keep single requests well
+            the 4MB byte-capped batches keep single requests well
             within the 30s RPC timeout on slow gateways).
         export_timeout_ms: Drain timeout for shutdown/force_flush,
             aligned with the openjiuwen main stack semantics.
@@ -108,7 +108,7 @@ class ExporterConfig(BaseModel):
     queue_size: int = Field(default=4096, ge=1)
     queue_max_bytes: int = Field(default=134217728, ge=1024)
     batch_size: int = Field(default=32, ge=1)
-    batch_max_bytes: int = Field(default=10_000_000, ge=1)
+    batch_max_bytes: int = Field(default=4_000_000, ge=1)
     flush_interval_ms: int = Field(default=500, ge=1)
     otlp_timeout_ms: int = Field(default=30000, ge=100)
     export_attempts: int = Field(default=5, ge=1)

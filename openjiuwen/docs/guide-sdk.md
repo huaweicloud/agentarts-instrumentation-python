@@ -189,7 +189,7 @@ close_agent_run_span(handle, session_id=...)  # wrap-up + best-effort closing of
 | `projection` | None | 投影配置，见下 |
 | `queue_size` / `queue_max_bytes` | `4096` / `128MB` | 缓冲队列双上限，满则丢弃计数并告警 |
 | `batch_size` | `32` | 单批 span 数上限（小批次在慢网关下不易整批超时） |
-| `batch_max_bytes` | `10000000` | 单批估算字节上限；放不下的 span 归下一批，单 span 超限则单独成批（不丢弃） |
+| `batch_max_bytes` | `4000000` | 单批估算字节上限；放不下的 span 归下一批，单 span 超限则单独成批（不丢弃） |
 | `flush_interval_ms` | `500` | 后台线程批量节奏 |
 | `otlp_timeout_ms` | `30000` | 单次 RPC 超时（小值在慢网关下会整批 DEADLINE_EXCEEDED） |
 | `export_attempts` | `5` | 失败批次重试次数，指数退避 1/2/4/8s，耗尽才丢弃 |
