@@ -545,6 +545,56 @@ def test_agentarts_rename_target_existing_not_overridden(make_span):
     assert out.attributes["gen_ai.usage.cache_write.input_tokens"] == 100
 
 
+def test_agentarts_ttft_dev_stable_key_float_rounded(make_span):
+    """dev-stable 0.1.16 writes the unprefixed key with a float value;
+    the platform field is int ms."""
+    span = make_span(
+        "chat model",
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "gen_ai.response.time_to_first_token_ms": 302.80165,
+        },
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    attrs = out.attributes
+    assert attrs["gen_ai.response.time_to_first_token"] == 303
+    assert isinstance(attrs["gen_ai.response.time_to_first_token"], int)
+    assert "gen_ai.response.time_to_first_token_ms" not in attrs
+
+
+def test_agentarts_ttft_both_key_generations_no_double_apply(make_span):
+    """When both key generations are present, the target is written once
+    (existing targets are never overwritten) and both sources are
+    removed."""
+    span = make_span(
+        "chat model",
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "openjiuwen.gen_ai.response.time_to_first_token_ms": 302.80165,
+            "gen_ai.response.time_to_first_token_ms": 999.9,
+        },
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    attrs = out.attributes
+    assert attrs["gen_ai.response.time_to_first_token"] == 303
+    assert "openjiuwen.gen_ai.response.time_to_first_token_ms" not in attrs
+    assert "gen_ai.response.time_to_first_token_ms" not in attrs
+
+
+def test_agentarts_ttft_non_float_value_passthrough(make_span):
+    """Only floats are rounded; int/str values pass through unchanged."""
+    span = make_span(
+        "chat model",
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "gen_ai.response.time_to_first_token_ms": 302,
+        },
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    assert out.attributes["gen_ai.response.time_to_first_token"] == 302
+    assert isinstance(out.attributes["gen_ai.response.time_to_first_token"], int)
+
+
 def test_agentarts_run_span_output_renamed(make_span):
     """span.output (plain text) -> wrapped as structured output.messages
     (same format as LLM spans)."""

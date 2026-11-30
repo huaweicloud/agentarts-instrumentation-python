@@ -67,6 +67,10 @@ K_RECORD_KIND = "openjiuwen.trajectory.record.kind"
 K_AGENT_MODE = "openjiuwen.agent.mode"
 K_TURN_NUMBER = "openjiuwen.turn.number"
 K_OJ_TTFT_MS = "openjiuwen.gen_ai.response.time_to_first_token_ms"
+#: openjiuwen 0.1.16 (dev-stable) writes TTFT under the unprefixed key
+#: (its semconv.py:69); 0.1.20 under the openjiuwen.* one. Hosts emit
+#: float seconds*1000 (measured 302.80165) — the platform field is int ms.
+K_TTFT_MS = "gen_ai.response.time_to_first_token_ms"
 K_OJ_SPAN_OUTPUT = "openjiuwen.span.output"
 #: Langfuse mirror key: openjiuwen 0.1.16 run spans do not write
 #: ``span.output``; the final answer only lives in that key's JSON
@@ -84,7 +88,12 @@ AGENTARTS_RENAME: dict[str, str] = {
     K_CACHE_WRITE: "gen_ai.usage.cache_creation.input_tokens",
     K_REQUEST_STREAM: "gen_ai.request.is_stream",
     K_OJ_TTFT_MS: K_TTFT,
+    K_TTFT_MS: K_TTFT,
 }
+
+#: Rename targets whose value is coerced to int (platform contract:
+#: gen_ai.response.time_to_first_token is int ms; hosts emit float).
+AGENTARTS_RENAME_INT: frozenset[str] = frozenset({K_TTFT})
 
 SKILL_LOADED_EVENT = "skill.loaded"
 
@@ -137,6 +146,10 @@ AGENTARTS_DROP_ATTRS: tuple[str, ...] = (
     # them.
     "gen_ai.tool.input",
     "gen_ai.tool.output",
+    # 0.1.16 unprefixed TTFT source key: normally consumed by the rename
+    # above; trimmed here only when the rename skipped it (both key
+    # generations present — the platform field already carries the value).
+    K_TTFT_MS,
 )
 
 
@@ -781,7 +794,10 @@ def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> No
             attrs[K_OUTPUT_MESSAGES] = wrapped
     for src, dst in AGENTARTS_RENAME.items():
         if src in attrs and dst not in attrs:
-            attrs[dst] = attrs.pop(src)
+            value = attrs.pop(src)
+            if dst in AGENTARTS_RENAME_INT and isinstance(value, float):
+                value = round(value)
+            attrs[dst] = value
 
 
 def _iter_string_values(value: Any):
@@ -1024,6 +1040,7 @@ __all__ = [
     "K_OJ_TTFT_MS",
     "K_RECORD_KIND",
     "K_TRACE_ROOT",
+    "K_TTFT_MS",
     "K_TURN_NUMBER",
     "LLM_OPERATIONS",
     "SKILL_LOADED_EVENT",

@@ -25,7 +25,8 @@
 | 平台字段 | openjiuwen 现有键 | 处理 |
 |---|---|---|
 | `gen_ai.usage.cache_creation.input_tokens` | `gen_ai.usage.cache_write.input_tokens` | rename（已实现） |
-| `gen_ai.response.time_to_first_token`（int, ms） | `openjiuwen.gen_ai.response.time_to_first_token_ms`（int, ms, semconv.py:145） | rename（已实现） |
+| `gen_ai.response.time_to_first_token`（int, ms） | `openjiuwen.gen_ai.response.time_to_first_token_ms`（float, ms, 0.1.20 semconv.py:145） | rename + float 取整（已实现） |
+| `gen_ai.response.time_to_first_token`（int, ms） | `gen_ai.response.time_to_first_token_ms`（无前缀键，float, ms, 0.1.16 semconv.py:69；实测值 302.80165） | rename + float 取整（已实现）；两代键同时存在时目标只写一次、不二次覆盖 |
 | `gen_ai.request.is_stream` | `gen_ai.request.stream`（gen_ai_semconv.py:59；写入于 callback_handler.py:1096） | rename（已实现） |
 | `gen_ai.tool.call.id` | agent-core 已使用平台同名键（callback_handler.py:1593） | 直通，无需处理 |
 | `gen_ai.system_instructions`（纯文本） | agent-core 写 parts 数组 `[{"type","content"}]`（callback_handler.py:1760）；官方探针实测上报**纯字符串**（openclaw trace 契约），控制台按纯文本渲染 | 格式扁平化（已实现）：数组 → content 值拼接的纯文本；已是纯文本 / 解析失败则原样不动 |
@@ -103,7 +104,7 @@ openjiuwen 场景中，skill 加载/使用表现为**读取 `SKILL.md` 或 skill
 | `openjiuwen.span.input` | 无消费者：turn 输入直接取 LLM span 自身的 `gen_ai.input.messages`（`_TurnInputAggregator`，§4.3.2）；该键仅见于历史文档 |
 | `openjiuwen.span.output`（0.1.20 契约） | 输出包装源 → `gen_ai.output.messages`（包装后弹出） |
 | `langfuse.observation.output`（0.1.16 契约） | run span 无 span.output 时，从其 dict 包装提取 AGENT 最终答案（`_extract_langfuse_output`）。**实测到两种宿主写入形态**（均非严格 JSON；经捕获的调试输出确认）：形态 A，双引号 + 裸换行控制字符（f-string 拼接产物）→ `json.loads(strict=False)`；形态 B，**单引号 Python dict repr**（`str(dict)` 产物，换行是字面 `\n` 转义序列）→ JSON 必然失败；用 `ast.literal_eval` 兜底（无代码执行风险）。两级解析都失败则按缺失处理——绝不写脏值。另实测：宿主偶尔直接写 `gen_ai.output.messages`（带自己的 `finish_reason`，含裸换行）——已有值不覆盖，直通 |
-| `openjiuwen.gen_ai.response.time_to_first_token_ms` | rename 源 → `gen_ai.response.time_to_first_token` |
+| `openjiuwen.gen_ai.response.time_to_first_token_ms`（0.1.20）/ `gen_ai.response.time_to_first_token_ms`（0.1.16 无前缀键，命名空间裁剪不可达） | rename 源 → `gen_ai.response.time_to_first_token`（float → int 取整）；无前缀键同时列入 `AGENTARTS_DROP_ATTRS`，兜住两代键共存时的 rename 跳过残留 |
 
 **整命名空间裁剪清单**（`AGENTARTS_DROP_ATTRS`，`*` 前缀通配）：
 
