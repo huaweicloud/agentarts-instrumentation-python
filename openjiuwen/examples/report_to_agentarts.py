@@ -15,7 +15,7 @@ Usage:
          set agent_resource_id=...
          set agent_domain_id=...          # optional, injects domain.id
          set agentarts_project_id=...     # optional, injects gen_ai.project.id
-         set AGENTARTS_USER_ID=...        # optional
+         set agentarts_user_id=...        # optional
          python openjiuwen/examples/report_to_agentarts.py
     3. Check the echo under the agent's trace analysis view in the
        AgentArts console.
@@ -80,20 +80,17 @@ def build_agentarts_exporter(
 
 
 def main() -> None:
-    agent_id = _required_env("agent_resource_id", "AGENTARTS_AGENT_ID")
-    agent_name = os.environ.get("AGENTARTS_AGENT_NAME", agent_id)
+    agent_id = _required_env("agent_resource_id", "agentarts_agent_id")
+    agent_name = os.environ.get("agentarts_agent_name", agent_id)
     trace_endpoint = _required_env(
-        "agentarts_agentops_apm_exporter_endpoint", "AGENTARTS_TRACE_ENDPOINT"
+        "agentarts_agentops_apm_exporter_endpoint", "agentarts_trace_endpoint"
     )
     trace_token = _required_env(
-        "agentarts_agentops_apm_token", "AGENTARTS_TRACE_TOKEN"
+        "agentarts_agentops_apm_token", "agentarts_trace_token"
     )
-    domain_id = (
-        os.environ.get("agent_domain_id", "").strip()
-        or os.environ.get("AGENTARTS_DOMAIN_ID", "").strip()
-    )
+    domain_id = os.environ.get("agent_domain_id", "").strip()
     project_id = os.environ.get("agentarts_project_id", "").strip()
-    user_id = os.environ.get("AGENTARTS_USER_ID", "test_user")
+    user_id = os.environ.get("agentarts_user_id", "test_user")
     session_id = "test_session_12345"
 
     exporter = build_agentarts_exporter(

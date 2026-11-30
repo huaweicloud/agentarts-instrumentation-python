@@ -62,16 +62,16 @@ agentarts-instrumentation-inject
 
 ## 访问凭证
 
-通过环境变量提供（探针形态还支持 env 文件：默认读宿主自己的 `~/.jiuwenswarm/config/.env`，或用 `AGENTARTS_ENV_FILE` 指向独立文件；引号写法与 python-dotenv 统一；进程环境优先）：
+通过环境变量提供（探针形态还支持 env 文件：默认读宿主自己的 `~/.jiuwenswarm/config/.env`，或用 `agentarts_env_file` 指向独立文件；引号写法与 python-dotenv 统一；**变量名不区分大小写**；进程环境优先）：
 
 | 变量 | 说明 |
 |---|---|
 | `agentarts_agentops_apm_token` | 接入 token（必需） |
 | `agent_resource_id` | 智能体资源 ID（必需） |
-| `AGENTARTS_AGENT_NAME` | 调用链详情展示名（可选，写入 `gen_ai.agent.name`；不设时等于 `agent_resource_id`） |
+| `agentarts_agent_name` | 调用链详情展示名（可选，写入 `gen_ai.agent.name`；不设时等于 `agent_resource_id`） |
 | `agentarts_agentops_apm_exporter_endpoint` | 接入网关（可选，默认 cn-southwest-2） |
 | `agentarts_agentops_otel_agent_apm_enable` | 显式 `false/0/off` 关闭上报 |
-| `AGENTARTS_TRACE_TOKEN` / `AGENTARTS_AGENT_ID` / `AGENTARTS_TRACE_ENDPOINT` | 0.1.x 旧名（兼容回退，已废弃） |
+| `agentarts_trace_token` / `agentarts_agent_id` / `agentarts_trace_endpoint` | 0.1.x 旧名（兼容回退，已废弃） |
 
 ## 环境要求
 

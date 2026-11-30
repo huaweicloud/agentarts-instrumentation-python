@@ -4,7 +4,7 @@
 
 Official access variables (issued by the console access guide; aligned
 2026-11-20). Values can come from the process environment or from an
-env file — ``AGENTARTS_ENV_FILE`` when set, else a framework-supplied
+env file — ``agentarts_env_file`` when set, else a framework-supplied
 default (e.g. the host's own env file); the process environment wins.
 Framework packs consume these to arm their runtime injection.
 """
@@ -12,10 +12,11 @@ Framework packs consume these to arm their runtime injection.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 #: AgentArts official access variables (issued by the console access
 #: guide; aligned 2026-11-20). Can be carried by process environment
-#: or by an env file — ``AGENTARTS_ENV_FILE`` when set, else the
+#: or by an env file — ``agentarts_env_file`` when set, else the
 #: framework-supplied default; process environment wins.
 ENV_TOKEN = "agentarts_agentops_apm_token"
 ENV_ENDPOINT = "agentarts_agentops_apm_exporter_endpoint"
@@ -26,13 +27,13 @@ ENV_PROJECT_ID = "agentarts_project_id"
 ENV_APM_ENABLE = "agentarts_agentops_otel_agent_apm_enable"
 #: 0.1.x early variable names (compat fallback; deprecated per README —
 #: official access uses the group above).
-ENV_TOKEN_LEGACY = "AGENTARTS_TRACE_TOKEN"
-ENV_RESOURCE_ID_LEGACY = "AGENTARTS_AGENT_ID"
-ENV_ENDPOINT_LEGACY = "AGENTARTS_TRACE_ENDPOINT"
+ENV_TOKEN_LEGACY = "agentarts_trace_token"
+ENV_RESOURCE_ID_LEGACY = "agentarts_agent_id"
+ENV_ENDPOINT_LEGACY = "agentarts_trace_endpoint"
 #: Display-only variables (probe-owned, no official counterpart).
-ENV_AGENT_NAME = "AGENTARTS_AGENT_NAME"
-ENV_USER_ID = "AGENTARTS_USER_ID"
-ENV_FILE = "AGENTARTS_ENV_FILE"
+ENV_AGENT_NAME = "agentarts_agent_name"
+ENV_USER_ID = "agentarts_user_id"
+ENV_FILE = "agentarts_env_file"
 
 #: Default AgentArts access gateway (cn-southwest-2); AgentArts only
 #: exposes a gRPC channel there (measured 2026-11).
@@ -53,6 +54,27 @@ _SETTINGS_KEYS = (
     ENV_AGENT_NAME,
     ENV_USER_ID,
 )
+
+
+def _lookup(source: Mapping[str, str], key: str) -> str:
+    """Case-insensitive lookup: exact spelling first, then a folded scan.
+
+    Official access variables are lowercase while probe-owned ones are
+    uppercase; requiring an exact case per name is a needless trap (and
+    Windows already folds, so behavior would differ across platforms).
+    """
+    if key in source:
+        return source[key]
+    folded = key.casefold()
+    for name, value in source.items():
+        if name.casefold() == folded:
+            return value
+    return ""
+
+
+def env_value(name: str, default: str = "") -> str:
+    """Read a probe variable from the process environment, case-insensitively."""
+    return _lookup(os.environ, name) or default
 
 
 def _read_env_file(path: str) -> dict[str, str]:
@@ -86,7 +108,7 @@ def _read_env_file(path: str) -> dict[str, str]:
 
 def _load_settings(default_env_file: str = "") -> dict[str, str]:
     """Resolve access config: process environment first, then an env
-    file — ``AGENTARTS_ENV_FILE`` when set, otherwise the
+    file — ``agentarts_env_file`` when set, otherwise the
     framework-supplied ``default_env_file`` (e.g. the host's own
     official env file); a user-specified file replaces the default
     entirely. Both files parse identically.
@@ -95,12 +117,12 @@ def _load_settings(default_env_file: str = "") -> dict[str, str]:
     keeps the first source that hit (env var > env file), values are
     stripped. Keys that hit nothing are absent from the result.
     """
-    env_file = os.environ.get(ENV_FILE, "").strip() or default_env_file
+    env_file = _lookup(os.environ, ENV_FILE).strip() or default_env_file
     file_settings = _read_env_file(env_file) if env_file else {}
     settings: dict[str, str] = {}
     for key in _SETTINGS_KEYS:
         for source in (os.environ, file_settings):
-            value = (source.get(key) or "").strip()
+            value = _lookup(source, key).strip()
             if value:
                 settings[key] = value
                 break

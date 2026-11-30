@@ -332,18 +332,47 @@ def test_f3_load_settings_env_over_file(tmp_path, monkeypatch):
     env_file = tmp_path / "agentarts.env"
     env_file.write_text(
         "agentarts_agentops_apm_token=from-file\n"
-        "AGENTARTS_AGENT_ID=legacy-file\n",
+        "agentarts_agent_id=legacy-file\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("AGENTARTS_ENV_FILE", str(env_file))
+    monkeypatch.setenv("agentarts_env_file", str(env_file))
     monkeypatch.delenv(ENV_TOKEN, raising=False)
-    monkeypatch.delenv("AGENTARTS_TRACE_TOKEN", raising=False)
+    monkeypatch.delenv("agentarts_trace_token", raising=False)
     settings = _load_settings()
     assert settings[ENV_TOKEN] == "from-file"
-    assert settings["AGENTARTS_AGENT_ID"] == "legacy-file"
+    assert settings["agentarts_agent_id"] == "legacy-file"
     # Process env var overrides the same-named file value
     monkeypatch.setenv(ENV_TOKEN, "from-env")
     assert _load_settings()[ENV_TOKEN] == "from-env"
+
+
+def test_f3_env_names_are_case_insensitive(tmp_path, monkeypatch):
+    """Variable names resolve regardless of case (official names are
+    lowercase, probe-owned ones uppercase); process env still wins."""
+    env_file = tmp_path / "agentarts.env"
+    env_file.write_text(
+        "AGENT_RESOURCE_ID=rid-upper\n"
+        "Agentarts_Agentops_Apm_Token=tok-mixed\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("agentarts_env_file", str(env_file))  # lowercase name
+    monkeypatch.delenv(ENV_TOKEN, raising=False)
+    monkeypatch.delenv(ENV_RESOURCE_ID, raising=False)
+    settings = _load_settings()
+    assert settings[ENV_TOKEN] == "tok-mixed"
+    assert settings[ENV_RESOURCE_ID] == "rid-upper"
+
+    # a differently-cased process variable still wins over the file
+    monkeypatch.setenv("Agent_Resource_Id", "rid-env")
+    assert _load_settings()[ENV_RESOURCE_ID] == "rid-env"
+
+
+def test_f3_env_value_case_insensitive(monkeypatch):
+    """Probe-owned variables (e.g. the audit switch) match case-insensitively."""
+    from agentarts_instrumentation.internal.credentials import env_value
+
+    monkeypatch.setenv("agentarts_probe_span_log", "audit.log")
+    assert env_value("AGENTARTS_PROBE_SPAN_LOG") == "audit.log"
 
 
 def test_f3_env_file_parser_strips_matched_quotes(tmp_path):
@@ -367,7 +396,7 @@ def test_f3_env_file_parser_strips_matched_quotes(tmp_path):
 
 
 def test_f3_load_settings_default_env_file(tmp_path, monkeypatch):
-    """Fallback order: process env > AGENTARTS_ENV_FILE file > framework
+    """Fallback order: process env > agentarts_env_file file > framework
     default env file; a user-specified file replaces the default (no
     merge), and both parse quoted values identically."""
     default_file = tmp_path / "host.env"
@@ -379,17 +408,17 @@ def test_f3_load_settings_default_env_file(tmp_path, monkeypatch):
     user_file = tmp_path / "user.env"
     user_file.write_text("agentarts_agentops_apm_token=from-user\n", encoding="utf-8")
 
-    for name in (ENV_TOKEN, "AGENTARTS_TRACE_TOKEN", ENV_RESOURCE_ID, "AGENTARTS_AGENT_ID"):
+    for name in (ENV_TOKEN, "agentarts_trace_token", ENV_RESOURCE_ID, "agentarts_agent_id"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("AGENTARTS_ENV_FILE", "")
+    monkeypatch.setenv("agentarts_env_file", "")
 
-    # AGENTARTS_ENV_FILE unset: the framework default env file is reused
+    # agentarts_env_file unset: the framework default env file is reused
     settings = _load_settings(default_env_file=str(default_file))
     assert settings[ENV_TOKEN] == "from-default"
     assert settings[ENV_RESOURCE_ID] == "rid-default"
 
-    # AGENTARTS_ENV_FILE set: the user's independent file replaces the default
-    monkeypatch.setenv("AGENTARTS_ENV_FILE", str(user_file))
+    # agentarts_env_file set: the user's independent file replaces the default
+    monkeypatch.setenv("agentarts_env_file", str(user_file))
     settings = _load_settings(default_env_file=str(default_file))
     assert settings[ENV_TOKEN] == "from-user"
     assert ENV_RESOURCE_ID not in settings
@@ -412,7 +441,7 @@ def test_f3_default_env_file_is_host_workspace_env(tmp_path, monkeypatch):
 
 def test_f3_main_arms_from_default_host_env_file(tmp_path, monkeypatch):
     """Credentials written into the host's own env file arm the injection
-    with AGENTARTS_ENV_FILE unset (default reuse, quotes stripped)."""
+    with agentarts_env_file unset (default reuse, quotes stripped)."""
     import sys as _sys
 
     host_env = tmp_path / "host.env"
@@ -421,12 +450,12 @@ def test_f3_main_arms_from_default_host_env_file(tmp_path, monkeypatch):
         "agent_resource_id=rid-host\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("AGENTARTS_ENV_FILE", "")
+    monkeypatch.setenv("agentarts_env_file", "")
     for name in (
         ENV_TOKEN,
-        "AGENTARTS_TRACE_TOKEN",
+        "agentarts_trace_token",
         ENV_RESOURCE_ID,
-        "AGENTARTS_AGENT_ID",
+        "agentarts_agent_id",
         ENV_APM_ENABLE,
     ):
         monkeypatch.delenv(name, raising=False)
@@ -459,15 +488,15 @@ def test_f3_main_skips_without_credentials(monkeypatch):
     no injection hook."""
     import sys as _sys
 
-    monkeypatch.setenv("AGENTARTS_ENV_FILE", "")
+    monkeypatch.setenv("agentarts_env_file", "")
     # Neutralize the host-workspace default env file too: a dev machine
     # may carry real credentials in ~/.jiuwenswarm/config/.env.
     monkeypatch.setattr(inject_module, "_default_env_file", lambda: "")
     for name in (
         ENV_TOKEN,
-        "AGENTARTS_TRACE_TOKEN",
+        "agentarts_trace_token",
         ENV_RESOURCE_ID,
-        "AGENTARTS_AGENT_ID",
+        "agentarts_agent_id",
         ENV_APM_ENABLE,
     ):
         monkeypatch.delenv(name, raising=False)

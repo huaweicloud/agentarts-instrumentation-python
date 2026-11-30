@@ -20,7 +20,6 @@ otherwise irreversibly lose the whole batch.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 import time
 from collections import deque
@@ -30,6 +29,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
 from ..config import ExporterConfig
+from ..internal.credentials import env_value
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ _FLUSHER_NAME = "agentarts-otel-exporter-flush"
 #: SDK buffer to the given file. Used to tell "host never ended the
 #: span" apart from "export pipeline dropped it" (off by default, zero
 #: overhead).
-_AUDIT_PATH = os.environ.get("AGENTARTS_PROBE_SPAN_LOG", "").strip()
+_AUDIT_PATH = env_value("agentarts_probe_span_log").strip()
 _audit_lock = threading.Lock()
 
 

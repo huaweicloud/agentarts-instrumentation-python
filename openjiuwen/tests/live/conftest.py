@@ -9,7 +9,7 @@ environment variables; the whole group skips when they are missing, so the
 regular CI/local suite is unaffected.
 
 Environment variables:
-- AGENTARTS_TRACE_TOKEN / AGENTARTS_AGENT_ID -- required (group-level skip
+- agentarts_trace_token / agentarts_agent_id -- required (group-level skip
   criteria)
 - AGENTARTS_ENDPOINT -- optional (defaults to the cn-southwest-2 access
   address)
@@ -27,12 +27,13 @@ import time
 from pathlib import Path
 
 import pytest
+from agentarts_instrumentation.internal.credentials import env_value
 
-_TOKEN = os.environ.get("AGENTARTS_TRACE_TOKEN", "")
-_AGENT_ID = os.environ.get("AGENTARTS_AGENT_ID", "")
+_TOKEN = env_value("agentarts_trace_token")
+_AGENT_ID = env_value("agentarts_agent_id")
 
 if not _TOKEN or not _AGENT_ID:
-    pytest.skip("AGENTARTS_TRACE_TOKEN / AGENTARTS_AGENT_ID not set; skipping real-reporting E2E", allow_module_level=True)
+    pytest.skip("agentarts_trace_token / agentarts_agent_id not set; skipping real-reporting E2E", allow_module_level=True)
 
 _ENDPOINT = os.environ.get(
     "AGENTARTS_ENDPOINT",

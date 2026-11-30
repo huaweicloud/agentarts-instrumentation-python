@@ -38,7 +38,7 @@ agentarts-instrumentation-inject
 
 ## 3. 凭证配置
 
-三种来源（同一键优先级：进程环境变量 > env 文件）：
+三种来源（同一键优先级：进程环境变量 > env 文件；**键名不区分大小写**）：
 
 **方式 A：进程环境变量**（容器/k8s 里最常见）
 
@@ -46,7 +46,7 @@ agentarts-instrumentation-inject
 agentarts_agentops_apm_token=<token>
 agentarts_agentops_apm_exporter_endpoint=https://apm-access.cn-southwest-2.myhuaweicloud.com
 agent_resource_id=<agent_id>
-# 可选：AGENTARTS_AGENT_NAME（调用链展示名，不设时等于 agent_id）/ resource_type / agent_domain_id / agentarts_project_id / AGENTARTS_USER_ID
+# 可选：agentarts_agent_name（调用链展示名，不设时等于 agent_id）/ resource_type / agent_domain_id / agentarts_project_id / agentarts_user_id
 ```
 
 **方式 B（默认）：写进宿主自己的 env 文件**——探针默认读取 jiuwenswarm 工作区 `~/.jiuwenswarm/config/.env`，把官方接入变量追加进去即可，无需任何额外设置：
@@ -56,13 +56,13 @@ agent_resource_id=<agent_id>
 agentarts_agentops_apm_token=<token>
 agentarts_agentops_apm_exporter_endpoint=https://apm-access.cn-southwest-2.myhuaweicloud.com
 agent_resource_id=<agent_id>
-AGENTARTS_AGENT_NAME=<调用链展示名>   # 可选；不设时等于 agent_id
+agentarts_agent_name=<调用链展示名>   # 可选；不设时等于 agent_id
 ```
 
-**方式 C：`AGENTARTS_ENV_FILE` 指向独立 env 文件**（不想写进宿主 env；设置后方式 B 的默认文件不再读取，解析方式相同）
+**方式 C：`agentarts_env_file` 指向独立 env 文件**（不想写进宿主 env；设置后方式 B 的默认文件不再读取，解析方式相同）
 
 ```bash
-AGENTARTS_ENV_FILE=/path/to/agentarts.env   # 文件里写上面这些 KEY=VALUE
+agentarts_env_file=/path/to/agentarts.env   # 文件里写上面这些 KEY=VALUE
 ```
 
 注意：注入模块在宿主自己的 `load_dotenv` **之前**运行，凭证必须在环境或上述文件里，不能指望宿主配置加载后再注入。
