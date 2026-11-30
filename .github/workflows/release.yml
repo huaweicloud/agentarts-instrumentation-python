@@ -1,22 +1,37 @@
 name: Preview Release
-# Any v* tag produces a prerelease with the built wheels attached
-# (preview builds for early adopters; final publishing goes to PyPI).
+# Any v* tag produces a prerelease with the built wheels attached and
+# publishes the same self-contained wheel to PyPI (Trusted Publishing).
 #
 # agentarts-instrumentation-openjiuwen is a self-contained (fat) wheel that
 # bundles the core namespace modules — it is the only artifact users
-# need to install. core is a workspace-internal package and is not
-# attached to releases in fat-wheel mode.
+# need to install. core is a workspace-internal package and is never
+# published (both distributions share the agentarts_instrumentation
+# namespace, so installing them together would collide).
+#
+# PyPI requires the tag version to match the packaged version: the same
+# version can never be uploaded twice, so bump _version.py before tagging.
 on:
   push:
     tags: ["v*"]
 permissions:
   contents: write
+  id-token: write          # Trusted Publishing (OIDC), no long-lived token
 jobs:
   preview-release:
     runs-on: ubuntu-latest
+    # Must match the environment configured on the PyPI Trusted Publisher
+    # (and optionally gate the upload behind required reviewers here).
+    environment: pypi
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: Verify tag matches package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver=$(grep -oP '__version__ = "\K[^"]+' \
+            openjiuwen/src/agentarts_instrumentation/openjiuwen/_version.py)
+          echo "tag=$tag version=$ver"
+          test "$tag" = "$ver" || { echo "tag $tag != version $ver"; exit 1; }
       - name: Build openjiuwen fat wheel
         run: |
           uv build openjiuwen --wheel
@@ -28,3 +43,5 @@ jobs:
             --title "Preview $GITHUB_REF_NAME" \
             --notes "Preview build from tag $GITHUB_REF_NAME. Install the single self-contained wheel: agentarts-instrumentation-openjiuwen (bundles agentarts-instrumentation-core)." \
             dist/*.whl
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

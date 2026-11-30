@@ -6,7 +6,19 @@ build-backend = "hatchling.build"
 name = "agentarts-instrumentation-openjiuwen"
 dynamic = ["version"]
 description = "OpenJiuwen semantic pack for AgentArts instrumentation: registers the agentarts projection derivation (openjiuwen data contract -> gen_ai.* platform semantics) and injects the exporter into openjiuwen runtimes via init_observability. Self-contained distribution: the agentarts-instrumentation-core modules are bundled into the wheel, so this single package is all a user needs."
+readme = "docs/guide-sdk.md"
+license = "Apache-2.0"
+keywords = ["opentelemetry", "observability", "agentarts", "openjiuwen", "tracing"]
 requires-python = ">=3.10"
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+
 # Self-contained (fat) wheel: the core namespace modules are bundled via
 # force-include below, so core's runtime deps are declared here directly
 # and there is NO dependency on the (unpublished) core distribution.
@@ -15,6 +27,12 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.25,<2.0",
     "pydantic>=2.5,<3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/huaweicloud/agentarts-instrumentation-python"
+Documentation = "https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-sdk.md"
+Repository = "https://github.com/huaweicloud/agentarts-instrumentation-python"
+Issues = "https://github.com/huaweicloud/agentarts-instrumentation-python/issues"
 
 [project.optional-dependencies]
 grpc = ["opentelemetry-exporter-otlp-proto-grpc>=1.25,<2.0"]
