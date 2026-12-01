@@ -19,6 +19,7 @@
 | `gen_ai.agent.name` | AGENT 必填 | 取 `openjiuwen.agent.mode`；缺失时不写、不猜（可直接经 `Projection.attributes` 供给） |
 | `gen_ai.react.round` | 否 | `openjiuwen.turn.number` / span 名中 `react_iteration.N` 里的 N |
 | `gen_ai.skill.name` / `gen_ai.skill.id` / `gen_ai.skill.version` | 推荐（skill 被调用时 name 必须上报） | 从 TOOL span 的 `gen_ai.tool.call.arguments` 中的路径特征识别为 Skill 文档读取并派生（§4.3.5）；**不建独立 span**，与平台规范一致 |
+| `gen_ai.output.messages`（ask_user 中断轮兜底） | AGENT 推荐 | run 被 ask_user 工具中断（HITL）→ 根 span 无最终结果、`span.output` / langfuse 镜像均缺失：LLM span `gen_ai.output.messages` 里的 ask_user tool_call（LLM 先结束，先到先记）在投影根时展开为提问文本（`[ask_user] {query}` + 问题列表）；宿主已写 output 绝不覆盖（2026-12-01，实测 trace 627fca） |
 
 ### 4.3.2 键名修正（rename；平台命名与 OTel GenAI semconv / 项目键不同；已实现并验证）
 

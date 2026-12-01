@@ -924,6 +924,172 @@ def test_agentarts_turn_input_envelope_json_damaged_keeps_original(make_span):
     )
 
 
+# ---- ask_user interrupt: AGENT root output derivation ----
+# Unique trace ids: the aggregator lives across tests; never-overwrite
+# tests leave a stale record behind.
+
+_TRACE_ASK_USER = 0x2A2B2C2D2E2F3031
+
+
+def test_agentarts_ask_user_root_output_derived(make_span):
+    """An ask_user tool_call interrupts the run (HITL): the root closes
+    with no final answer — the question recorded from the LLM span's
+    output.messages becomes the root output."""
+    llm = make_span(
+        "chat model",
+        trace_id=_TRACE_ASK_USER + 1,
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": json.dumps(
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [
+                            {"type": "reasoning", "content": "need user input"},
+                            {"type": "text", "content": "来选一下"},
+                            {
+                                "type": "tool_call",
+                                "id": "call_1",
+                                "name": "ask_user",
+                                "arguments": {
+                                    "query": "选一个方向",
+                                    "questions": [
+                                        {"question": "第一题？"},
+                                        {"question": "第二题？"},
+                                    ],
+                                },
+                            },
+                        ],
+                    }
+                ]
+            ),
+        },
+    )
+    project_span(llm, Projection(preset="agentarts"))  # record
+
+    agent = make_span(
+        "agent.code.sess-1",
+        trace_id=_TRACE_ASK_USER + 1,
+        attributes={"openjiuwen.trace.root": True},
+    )
+    out = project_span(agent, Projection(preset="agentarts"))  # take
+    assert out.attributes["gen_ai.output.messages"] == json.dumps(
+        [
+            {
+                "role": "assistant",
+                "parts": [
+                    {"type": "text", "content": "[ask_user] 选一个方向\n1. 第一题？\n2. 第二题？"}
+                ],
+            }
+        ],
+        ensure_ascii=False,
+    )
+
+
+def test_agentarts_ask_user_root_output_never_overwrites(make_span):
+    """A normally completed root (langfuse mirror output) is not replaced
+    by the ask_user derivation; the record stays unconsumed."""
+    llm = make_span(
+        "chat model",
+        trace_id=_TRACE_ASK_USER + 2,
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": json.dumps(
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [
+                            {
+                                "type": "tool_call",
+                                "id": "call_1",
+                                "name": "ask_user",
+                                "arguments": {"query": "Q"},
+                            }
+                        ],
+                    }
+                ]
+            ),
+        },
+    )
+    project_span(llm, Projection(preset="agentarts"))
+
+    agent = make_span(
+        "agent.code.sess-1",
+        trace_id=_TRACE_ASK_USER + 2,
+        attributes={
+            "openjiuwen.trace.root": True,
+            "langfuse.observation.output": '{"output": "final answer"}',
+        },
+    )
+    out = project_span(agent, Projection(preset="agentarts"))
+    # wrapped from the langfuse mirror, not the ask_user question
+    assert json.loads(out.attributes["gen_ai.output.messages"])[0]["parts"][0][
+        "content"
+    ] == "final answer"
+
+
+def test_agentarts_ask_user_unparseable_arguments_falls_back(make_span):
+    """Arguments that fail to parse still yield a marker output — the
+    full payload remains visible on the LLM span."""
+    llm = make_span(
+        "chat model",
+        trace_id=_TRACE_ASK_USER + 3,
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": json.dumps(
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [
+                            {"type": "tool_call", "id": "call_1", "name": "ask_user"}
+                        ],
+                    }
+                ]
+            ),
+        },
+    )
+    project_span(llm, Projection(preset="agentarts"))
+
+    agent = make_span(
+        "agent.code.sess-1",
+        trace_id=_TRACE_ASK_USER + 3,
+        attributes={"openjiuwen.trace.root": True},
+    )
+    out = project_span(agent, Projection(preset="agentarts"))
+    assert json.loads(out.attributes["gen_ai.output.messages"])[0]["parts"][0][
+        "content"
+    ] == "[ask_user] 已向用户发起提问"
+
+
+def test_agentarts_no_ask_user_root_output_stays_empty(make_span):
+    """LLM output without an ask_user tool_call records nothing — the
+    interrupted root output stays unset."""
+    llm = make_span(
+        "chat model",
+        trace_id=_TRACE_ASK_USER + 4,
+        attributes={
+            "gen_ai.operation.name": "chat",
+            "gen_ai.output.messages": json.dumps(
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "no tool here"}],
+                    }
+                ]
+            ),
+        },
+    )
+    project_span(llm, Projection(preset="agentarts"))
+
+    agent = make_span(
+        "agent.code.sess-1",
+        trace_id=_TRACE_ASK_USER + 4,
+        attributes={"openjiuwen.trace.root": True},
+    )
+    out = project_span(agent, Projection(preset="agentarts"))
+    assert "gen_ai.output.messages" not in out.attributes
+
+
 def test_agentarts_agent_tokens_accumulated_from_llms(make_span):
     """The AGENT root's usage is the token sum over the trace's LLM spans."""
     for in_tok, out_tok in ((100, 20), (355, 811)):

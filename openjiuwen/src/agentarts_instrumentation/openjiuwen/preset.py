@@ -79,6 +79,10 @@ K_LANGFUSE_OUTPUT = "langfuse.observation.output"
 
 LLM_OPERATIONS = frozenset({"chat", "text_completion", "generate_content"})
 
+#: jiuwenswarm's HITL question tool: interrupts the run — the root gets
+#: no final answer (see _AskUserQuestionAggregator).
+ASK_USER_TOOL_NAME = "ask_user"
+
 #: Preset built-in key-name fixes (design.md §4.3.2): source → target;
 #: existing target keys are never overwritten. ``openjiuwen.span.output``
 #: normalization is NOT in this table (needs value wrapping; see
@@ -190,6 +194,38 @@ class _TurnInputAggregator:
 
 
 _input_aggregator = _TurnInputAggregator()
+
+
+class _AskUserQuestionAggregator:
+    """Cross-span ask_user question capture (bounded, thread-safe).
+
+    An ask_user tool_call interrupts the run (HITL): the root closes
+    with no output source, and the question card only lives in the LLM
+    span's output.messages (the tool_call part) — recorded when the LLM
+    span projects, consumed when the root projects. First-write-wins;
+    host-written output is never overwritten; multi-root: first root
+    consumes (same limit as the other trace aggregators).
+    """
+
+    def __init__(self, capacity: int = 1024) -> None:
+        self._lock = threading.Lock()
+        self._cache: OrderedDict[int, str] = OrderedDict()
+        self._capacity = capacity
+
+    def record(self, trace_id: int, question: str) -> None:
+        with self._lock:
+            if trace_id in self._cache:
+                return
+            self._cache[trace_id] = question
+            if len(self._cache) > self._capacity:
+                self._cache.popitem(last=False)
+
+    def take(self, trace_id: int) -> str | None:
+        with self._lock:
+            return self._cache.pop(trace_id, None)
+
+
+_askuser_aggregator = _AskUserQuestionAggregator()
 
 
 class _TraceTokenAggregator:
@@ -574,6 +610,72 @@ def _extract_langfuse_output(raw: Any) -> Any:
     return None
 
 
+def _format_ask_user_content(arguments: Any) -> str:
+    """Flatten the ask_user tool-call payload to readable text."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = None
+    lines: list[str] = []
+    if isinstance(arguments, Mapping):
+        query = str(arguments.get("query") or "").strip()
+        if query:
+            lines.append(f"[{ASK_USER_TOOL_NAME}] {query}")
+        questions = arguments.get("questions")
+        if isinstance(questions, list):
+            number = 0
+            for question in questions:
+                if not isinstance(question, Mapping):
+                    continue
+                text = str(question.get("question") or "").strip()
+                if not text:
+                    continue
+                number += 1
+                lines.append(f"{number}. {text}")
+    if not lines:
+        # unparseable payload — full arguments stay visible on the LLM span
+        lines.append(f"[{ASK_USER_TOOL_NAME}] 已向用户发起提问")
+    return "\n".join(lines)
+
+
+def _extract_ask_user_question(raw: Any) -> str | None:
+    """Extract the ask_user question from an LLM span's output.messages.
+
+    Returns structured-messages JSON carrying the flattened question
+    text, or None when no ask_user tool_call is present. First
+    occurrence wins (the run interrupts at the first ask_user call).
+    """
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", "replace")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        items = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(items, list):
+        return None
+    for item in items:
+        if not isinstance(item, Mapping) or item.get("role") != "assistant":
+            continue
+        parts = item.get("parts")
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if (
+                isinstance(part, Mapping)
+                and part.get("type") == "tool_call"
+                and str(part.get("name", "")) == ASK_USER_TOOL_NAME
+            ):
+                content = _format_ask_user_content(part.get("arguments"))
+                return json.dumps(
+                    [{"role": "assistant", "parts": [{"type": "text", "content": content}]}],
+                    ensure_ascii=False,
+                )
+    return None
+
+
 _REACT_ITERATION = re.compile(r"react_iteration\.(\d+)$")
 
 #: task_iteration span name (container vs dangling-marker structure
@@ -714,6 +816,9 @@ def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> No
         turn_input = _extract_turn_input(attrs.get(K_INPUT_MESSAGES))
         if turn_input:
             _input_aggregator.record(trace_id, turn_input)
+        question = _extract_ask_user_question(attrs.get(K_OUTPUT_MESSAGES))
+        if question:
+            _askuser_aggregator.record(trace_id, question)
         _token_aggregator.add(
             trace_id,
             _as_int(attrs.get(K_USAGE_INPUT)),
@@ -790,6 +895,12 @@ def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> No
             extracted = _extract_langfuse_output(attrs.get(K_LANGFUSE_OUTPUT))
             if extracted is not None:
                 wrapped = _wrap_output_messages(extracted)
+        if wrapped is None and kind == "AGENT":
+            # ask_user interrupt: consume the question recorded from the
+            # LLM span's tool_call; host output (paths above) wins.
+            question = _askuser_aggregator.take(trace_id)
+            if question is not None:
+                wrapped = question
         if wrapped is not None:
             attrs[K_OUTPUT_MESSAGES] = wrapped
     for src, dst in AGENTARTS_RENAME.items():
