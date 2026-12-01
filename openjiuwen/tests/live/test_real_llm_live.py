@@ -12,8 +12,8 @@ inside pytest, each side doing what it's good at.
 Only the "network location" is mocked: the LLM call, event flow, spans,
 gRPC reporting, and platform ingestion are all real.
 
-Environment variables (skip when missing): agentarts_trace_token /
-agentarts_agent_id (group-level), DEEPSEEK_API_KEY, ECS_PASSWORD (never
+Environment variables (skip when missing): agentarts_agentops_apm_token /
+agent_resource_id (group-level), DEEPSEEK_API_KEY, ECS_PASSWORD (never
 committed).
 """
 
@@ -45,7 +45,7 @@ def _run_remote(token: str, timeout: int = 300) -> str:
     """Run the real-LLM production-sequence script on the ECS via plink and
     return the combined output."""
     remote = (
-        f"export agentarts_trace_token='{token}' "
+        f"export agentarts_agentops_apm_token='{token}' "
         f"DEEPSEEK_API_KEY='{_DEEPSEEK_KEY}'; "
         "/root/venv/bin/python /root/oj_real_llm_ecs.py 2>&1 | "
         "grep -E 'SESSION_ID|REAL ANSWER|USAGE|force_flush'"

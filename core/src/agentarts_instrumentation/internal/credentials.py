@@ -25,11 +25,6 @@ ENV_RESOURCE_TYPE = "resource_type"
 ENV_DOMAIN_ID = "agent_domain_id"
 ENV_PROJECT_ID = "agentarts_project_id"
 ENV_APM_ENABLE = "agentarts_agentops_otel_agent_apm_enable"
-#: 0.1.x early variable names (compat fallback; deprecated per README —
-#: official access uses the group above).
-ENV_TOKEN_LEGACY = "agentarts_trace_token"
-ENV_RESOURCE_ID_LEGACY = "agentarts_agent_id"
-ENV_ENDPOINT_LEGACY = "agentarts_trace_endpoint"
 #: Display-only variables (probe-owned, no official counterpart).
 ENV_AGENT_NAME = "agentarts_agent_name"
 ENV_USER_ID = "agentarts_user_id"
@@ -42,11 +37,8 @@ DEFAULT_ENDPOINT = "https://apm-access.cn-southwest-2.myhuaweicloud.com"
 #: Variable names considered when resolving settings.
 _SETTINGS_KEYS = (
     ENV_TOKEN,
-    ENV_TOKEN_LEGACY,
     ENV_ENDPOINT,
-    ENV_ENDPOINT_LEGACY,
     ENV_RESOURCE_ID,
-    ENV_RESOURCE_ID_LEGACY,
     ENV_RESOURCE_TYPE,
     ENV_DOMAIN_ID,
     ENV_PROJECT_ID,

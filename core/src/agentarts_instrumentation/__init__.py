@@ -16,18 +16,21 @@ __path__ = __import__("pkgutil").extend_path(__path__, __name__)
 
 from ._version import __version__
 from .config import ExporterConfig, Projection
+from .credentials import AccessSettings, load_access_settings
 from .exporter.buffer import BufferedOtlpExporter
 from .exporter.transform import TransformingSpanExporter
 from .factory import build_exporter
 from .projection import DerivationOutcome, project_span, register_derivation
 
 __all__ = [
+    "AccessSettings",
     "BufferedOtlpExporter",
     "DerivationOutcome",
     "ExporterConfig",
     "Projection",
     "TransformingSpanExporter",
     "build_exporter",
+    "load_access_settings",
     "project_span",
     "register_derivation",
     "__version__",

@@ -55,14 +55,11 @@ from agentarts_instrumentation.internal.credentials import (
     ENV_APM_ENABLE,
     ENV_DOMAIN_ID,
     ENV_ENDPOINT,
-    ENV_ENDPOINT_LEGACY,
     ENV_FILE,
     ENV_PROJECT_ID,
     ENV_RESOURCE_ID,
-    ENV_RESOURCE_ID_LEGACY,
     ENV_RESOURCE_TYPE,
     ENV_TOKEN,
-    ENV_TOKEN_LEGACY,
     ENV_USER_ID,
     _load_settings,
     _read_env_file,  # noqa: F401 - re-exported (tests / tooling import it from here)
@@ -155,8 +152,8 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
     """Register the deferred injection hook; returns whether armed."""
     settings = _load_settings(default_env_file=_default_env_file())
 
-    def pick(official: str, legacy: str = "") -> str:
-        return settings.get(official, "") or settings.get(legacy, "")
+    def pick(name: str) -> str:
+        return settings.get(name, "")
 
     # APM trace export switch (official access variable): explicit
     # false/0/off disables; unset defaults to enabled — existing
@@ -167,9 +164,9 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
         print(f"{_TAG} skip: {ENV_APM_ENABLE} is disabled", file=sys.stderr)
         return False
 
-    token = pick(ENV_TOKEN, ENV_TOKEN_LEGACY)
-    agent_id = pick(ENV_RESOURCE_ID, ENV_RESOURCE_ID_LEGACY)
-    endpoint = pick(ENV_ENDPOINT, ENV_ENDPOINT_LEGACY) or _DEFAULT_ENDPOINT
+    token = pick(ENV_TOKEN)
+    agent_id = pick(ENV_RESOURCE_ID)
+    endpoint = pick(ENV_ENDPOINT) or _DEFAULT_ENDPOINT
     if not token or not agent_id:
         print(
             f"{_TAG} skip: missing {ENV_TOKEN} / {ENV_RESOURCE_ID}",

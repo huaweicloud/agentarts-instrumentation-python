@@ -327,20 +327,18 @@ def test_f3_env_file_parser_shape(tmp_path):
 
 
 def test_f3_load_settings_env_over_file(tmp_path, monkeypatch):
-    """Process env vars take precedence over the env file; legacy 0.1.x
-    variable names load from the file too."""
+    """Process env vars take precedence over the env file."""
     env_file = tmp_path / "agentarts.env"
     env_file.write_text(
         "agentarts_agentops_apm_token=from-file\n"
-        "agentarts_agent_id=legacy-file\n",
+        "agent_resource_id=rid-file\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("agentarts_env_file", str(env_file))
     monkeypatch.delenv(ENV_TOKEN, raising=False)
-    monkeypatch.delenv("agentarts_trace_token", raising=False)
     settings = _load_settings()
     assert settings[ENV_TOKEN] == "from-file"
-    assert settings["agentarts_agent_id"] == "legacy-file"
+    assert settings[ENV_RESOURCE_ID] == "rid-file"
     # Process env var overrides the same-named file value
     monkeypatch.setenv(ENV_TOKEN, "from-env")
     assert _load_settings()[ENV_TOKEN] == "from-env"
@@ -373,6 +371,48 @@ def test_f3_env_value_case_insensitive(monkeypatch):
 
     monkeypatch.setenv("agentarts_probe_span_log", "audit.log")
     assert env_value("AGENTARTS_PROBE_SPAN_LOG") == "audit.log"
+
+
+def test_public_access_settings_load(tmp_path, monkeypatch):
+    """SDK form can load the same settings the probe resolves."""
+    from agentarts_instrumentation import load_access_settings
+
+    env_file = tmp_path / "host.env"
+    env_file.write_text(
+        "AGENTARTS_AGENTOPS_APM_TOKEN=tok-public\n"
+        "agent_resource_id=rid-public\n"
+        "agentarts_agent_name='my agent'\n"
+        "agent_domain_id=dom-1\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("agentarts_env_file", str(env_file))
+    for name in (ENV_TOKEN, ENV_RESOURCE_ID, "agentarts_agent_name", "agent_domain_id"):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = load_access_settings()
+    assert settings.configured
+    assert settings.token == "tok-public"
+    assert settings.service_name == "AgentArts.rid-public.default"
+    assert settings.display_name == "my agent"
+    assert settings.domain_id == "dom-1"
+    attrs = settings.projection_attributes()
+    assert attrs["gen_ai.resource.id"] == "rid-public"
+    assert attrs["gen_ai.agent.name"] == "my agent"
+    assert "gen_ai.project.id" not in attrs  # only set when configured
+
+
+def test_public_access_settings_disable(monkeypatch):
+    from agentarts_instrumentation import load_access_settings
+
+    for name in (ENV_TOKEN, ENV_RESOURCE_ID, "agentarts_env_file"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("agentarts_agentops_otel_agent_apm_enable", "off")
+    monkeypatch.setenv(ENV_RESOURCE_ID, "rid-x")
+
+    settings = load_access_settings()
+    assert settings.enabled is False
+    assert settings.display_name == "rid-x"  # name falls back to the id
+    assert settings.endpoint.startswith("https://")
 
 
 def test_f3_env_file_parser_strips_matched_quotes(tmp_path):
@@ -408,7 +448,7 @@ def test_f3_load_settings_default_env_file(tmp_path, monkeypatch):
     user_file = tmp_path / "user.env"
     user_file.write_text("agentarts_agentops_apm_token=from-user\n", encoding="utf-8")
 
-    for name in (ENV_TOKEN, "agentarts_trace_token", ENV_RESOURCE_ID, "agentarts_agent_id"):
+    for name in (ENV_TOKEN, ENV_RESOURCE_ID):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("agentarts_env_file", "")
 
@@ -451,13 +491,7 @@ def test_f3_main_arms_from_default_host_env_file(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     monkeypatch.setenv("agentarts_env_file", "")
-    for name in (
-        ENV_TOKEN,
-        "agentarts_trace_token",
-        ENV_RESOURCE_ID,
-        "agentarts_agent_id",
-        ENV_APM_ENABLE,
-    ):
+    for name in (ENV_TOKEN, ENV_RESOURCE_ID, ENV_APM_ENABLE):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(inject_module, "_default_env_file", lambda: str(host_env))
 
@@ -484,21 +518,14 @@ def test_f3_main_skips_when_apm_disabled(monkeypatch):
 
 
 def test_f3_main_skips_without_credentials(monkeypatch):
-    """All of official/legacy token and resource_id missing: skip, register
-    no injection hook."""
+    """Token / resource_id missing: skip, register no injection hook."""
     import sys as _sys
 
     monkeypatch.setenv("agentarts_env_file", "")
     # Neutralize the host-workspace default env file too: a dev machine
     # may carry real credentials in ~/.jiuwenswarm/config/.env.
     monkeypatch.setattr(inject_module, "_default_env_file", lambda: "")
-    for name in (
-        ENV_TOKEN,
-        "agentarts_trace_token",
-        ENV_RESOURCE_ID,
-        "agentarts_agent_id",
-        ENV_APM_ENABLE,
-    ):
+    for name in (ENV_TOKEN, ENV_RESOURCE_ID, ENV_APM_ENABLE):
         monkeypatch.delenv(name, raising=False)
     before = len(_sys.meta_path)
     assert main() is False

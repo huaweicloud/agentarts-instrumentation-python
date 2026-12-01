@@ -40,8 +40,8 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
 
-def _required_env(name: str, legacy: str = "") -> str:
-    value = os.environ.get(name, "").strip() or os.environ.get(legacy, "").strip()
+def _required_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
     if not value:
         raise SystemExit(
             f"Missing environment variable {name}; "
@@ -80,14 +80,10 @@ def build_agentarts_exporter(
 
 
 def main() -> None:
-    agent_id = _required_env("agent_resource_id", "agentarts_agent_id")
+    agent_id = _required_env("agent_resource_id")
     agent_name = os.environ.get("agentarts_agent_name", agent_id)
-    trace_endpoint = _required_env(
-        "agentarts_agentops_apm_exporter_endpoint", "agentarts_trace_endpoint"
-    )
-    trace_token = _required_env(
-        "agentarts_agentops_apm_token", "agentarts_trace_token"
-    )
+    trace_endpoint = _required_env("agentarts_agentops_apm_exporter_endpoint")
+    trace_token = _required_env("agentarts_agentops_apm_token")
     domain_id = os.environ.get("agent_domain_id", "").strip()
     project_id = os.environ.get("agentarts_project_id", "").strip()
     user_id = os.environ.get("agentarts_user_id", "test_user")

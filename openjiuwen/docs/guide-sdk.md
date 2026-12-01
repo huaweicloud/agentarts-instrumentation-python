@@ -34,13 +34,35 @@ pip install agentarts-instrumentation-openjiuwen
 pip install agentarts-instrumentation-openjiuwen==0.1.1
 ```
 
-> 早期 alpha（0.1.0aN）为预发布版本，安装需加 `--pre`。
 > 实测（2026-11）：apm-access 网关只发布 gRPC 通道，HTTP 返回 404，所以 gRPC exporter
-> 已作为必装依赖随包安装，无需再选 extra。
+> 已作为必装依赖随包安装。
+
+### 2.1 读取凭证（SDK 形态）
+
+探针形态自动读取凭证；SDK 形态用公开加载器，规则与探针一致（进程环境 > env 文件、变量名不区分大小写）：
+
+```python
+from agentarts_instrumentation import Projection, load_access_settings
+
+settings = load_access_settings()   # 进程环境 + agentarts_env_file（若设置）
+# 也可复用宿主自己的 env 文件：
+# settings = load_access_settings(default_env_file="~/.jiuwenswarm/config/.env")
+
+if not settings.configured:          # token / resource_id 缺失
+    raise SystemExit("缺少 agentarts_agentops_apm_token / agent_resource_id")
+
+projection = Projection(
+    preset="agentarts",
+    service_name=settings.service_name,              # AgentArts.<agent_id>.default
+    attributes=settings.projection_attributes(),     # resource.id/type、agent.name、user.id 等
+)
+```
+
+完整可运行示例：[examples/sdk_self_hosted_entry.py](../../examples/sdk_self_hosted_entry.py)（`--check` 只校验配置；不带参数则完成 §4.1 接入并上报一条演示 trace）。
 
 ## 3. 用法一：组装 exporter 并做连通性测试（推荐先跑）
 
-用法一/二/三共用同一段 exporter 组装代码，本节先给出并用脚本实测。仓库自带的 [examples/report_to_agentarts.py](../../examples/report_to_agentarts.py) 手工构造一条静态 trace（AGENT + LLM 两级 span）直发平台：
+用法一/二共用同一段 exporter 组装代码，本节先给出并用脚本实测。仓库自带的 [examples/report_to_agentarts.py](../../examples/report_to_agentarts.py) 手工构造一条静态 trace（AGENT + LLM 两级 span）直发平台：
 
 ```bash
 set agentarts_agentops_apm_token=...
@@ -89,7 +111,8 @@ exporter 是进程内对象：第 3 节组装代码必须与挂载点写在**同
 ### 4.1 自建宿主：你自己调 `init_observability`（agent-core 独立使用即此形态）
 
 ```python
-from openjiuwen.extensions.observability import init_observability
+# 0.1.16 的包 __init__ 不重导出，须从 setup 子模块导入（两代宿主均适用）
+from openjiuwen.extensions.observability.setup import init_observability
 
 init_observability(
     config,
@@ -97,15 +120,15 @@ init_observability(
 )
 ```
 
-team 场景用 `openjiuwen.agent_teams.observability.init_observability`，签名相同。
+team 场景用 `openjiuwen.agent_teams.observability.init_observability`，签名相同。完整可运行示例：[examples/sdk_self_hosted_entry.py](../../examples/sdk_self_hosted_entry.py)。
 
 ### 4.2 jiuwenswarm 宿主：按宿主版本二选一
 
 **宿主 openjiuwen ≥0.1.20：免改源码**。启动钩子里再调一次 `init_observability`：provider 已由 acquire 建立（常见时序）时 runtime 把 SDK processor 追加进去——"主 exporter（如 file）+ SDK"双路共存；provider 尚不存在时 SDK 成为唯一主 exporter：
 
 ```python
-from openjiuwen.extensions.observability import get_config
 from openjiuwen.extensions.observability.config import ObservabilityConfig
+from openjiuwen.extensions.observability.setup import get_config
 
 cfg = get_config() or ObservabilityConfig(enabled=True, service_name="jiuwenswarm")
 init_observability(cfg, span_exporter_override=exporter)

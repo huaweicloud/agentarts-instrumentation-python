@@ -19,12 +19,10 @@ pip install agentarts-instrumentation-openjiuwen
 pip install agentarts-instrumentation-openjiuwen==0.1.1
 ```
 
-> 早期 alpha（0.1.0aN）属于预发布版本，安装时需加 `--pre`；0.1.0 起为稳定版，直接安装即可。
-> 也可以从 [GitHub Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases) 下载单个自包含 wheel 直装（v0.1.0a2 起）。
+也可以从 [GitHub Releases](https://github.com/huaweicloud/agentarts-instrumentation-python/releases) 下载自包含 wheel 直装。
 
 gRPC exporter（`opentelemetry-exporter-otlp-proto-grpc`）已作为**必装依赖**随包安装：
-AgentArts 接入网关目前只暴露 gRPC 通道（HTTP 返回 404），无需再手动选择 extra。
-早期文档里的 `pkg[grpc]` 写法仍然可用（空 extra，等价于不带）。
+AgentArts 接入网关只暴露 gRPC 通道（HTTP 返回 404）。
 
 ## 快速开始
 
@@ -71,7 +69,6 @@ agentarts-instrumentation-inject
 | `agentarts_agent_name` | 调用链详情展示名（可选，写入 `gen_ai.agent.name`；不设时等于 `agent_resource_id`） |
 | `agentarts_agentops_apm_exporter_endpoint` | 接入网关（可选，默认 cn-southwest-2） |
 | `agentarts_agentops_otel_agent_apm_enable` | 显式 `false/0/off` 关闭上报 |
-| `agentarts_trace_token` / `agentarts_agent_id` / `agentarts_trace_endpoint` | 0.1.x 旧名（兼容回退，已废弃） |
 
 ## 环境要求
 
