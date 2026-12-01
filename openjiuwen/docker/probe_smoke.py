@@ -28,8 +28,8 @@ CONTAINER_UI_PORT = 5173
 # 探针从 GitHub Release 直接安装，不在本地编译；升级版本只改这里。
 DEFAULT_PROBE_SPEC = (
     "https://github.com/huaweicloud/agentarts-instrumentation-python/releases/"
-    "download/v0.1.1/"
-    "agentarts_instrumentation_openjiuwen-0.1.1-py3-none-any.whl"
+    "download/v0.2.0rc1/"
+    "agentarts_instrumentation_openjiuwen-0.2.0rc1-py3-none-any.whl"
 )
 
 
