@@ -133,6 +133,23 @@ def test_queue_oversized_single_span_dropped(make_span):
     exporter.shutdown()
 
 
+def test_oversized_span_preserves_queued_spans(make_span):
+    """A span too large to fit even an empty queue must not evict pending spans."""
+    pending = [make_span(name, attributes={"payload": "x" * 500}) for name in ("a", "b")]
+    budget = sum(_estimate_span_bytes(span) for span in pending)
+    oversized = make_span("big", attributes={"payload": "x" * budget})
+    inner = FakeExporter()
+    exporter = BufferedOtlpExporter(inner, _config(queue_max_bytes=budget))
+    try:
+        # One export call keeps the worker from draining between enqueues.
+        exporter.export([*pending, oversized])
+    finally:
+        exporter.shutdown()
+
+    assert [span.name for span in inner.exported] == ["a", "b"]
+    assert exporter._dropped == 1
+
+
 def test_shutdown_drains_pending(make_span):
     inner = FakeExporter()
     exporter = BufferedOtlpExporter(inner, _config(flush_interval_ms=30000))
