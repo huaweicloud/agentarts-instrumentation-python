@@ -157,7 +157,7 @@ class BufferedOtlpExporter(SpanExporter):
                 return SpanExportResult.FAILURE
             for span in spans:
                 size = _estimate_span_bytes(span)
-                if size > self._maxbytes and not self._queue:
+                if size > self._maxbytes:
                     # Single span exceeds the entire byte budget: enqueuing
                     # would overflow — drop immediately (warn once, then
                     # silent counting; flush/shutdown reports the total).
