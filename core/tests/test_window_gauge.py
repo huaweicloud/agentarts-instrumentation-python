@@ -8,7 +8,12 @@ import logging
 import threading
 
 import pytest
-from agentarts_instrumentation.metrics import WindowGaugeMetrics
+from agentarts_instrumentation.metrics import (
+    MAX_SERIES_PER_METRIC,
+    MAX_VALUES_PER_DIMENSION,
+    OVERFLOW_VALUE,
+    WindowGaugeMetrics,
+)
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
@@ -70,6 +75,50 @@ def test_series_cap_drops_new_sets_and_warns_once(caplog):
         gauges.add("m", 1, {"k": 0})  # an existing set still counts
     assert len(collect(reader)["m"][1]) == 2
     assert sum("dimension sets" in record.getMessage() for record in caplog.records) == 1
+
+
+def _gauges(max_values: int):
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    return WindowGaugeMetrics(provider.get_meter("test"), max_values=max_values), reader
+
+
+def _values(reader, metric: str, key: str) -> dict:
+    return {labels[key]: value for labels, value in collect(reader)[metric][1]}
+
+
+def test_default_caps_match_the_contract():
+    assert MAX_SERIES_PER_METRIC == 16384
+    assert MAX_VALUES_PER_DIMENSION == 64
+    assert OVERFLOW_VALUE == "other"
+
+
+def test_unseen_dimension_values_beyond_the_cap_fold_into_other():
+    gauges, reader = _gauges(2)
+    for value in ("a", "b", "c", "d"):
+        gauges.add("m", 1, {"conversation_id": value})
+    gauges.add("m", 1, {"conversation_id": "a"})  # already seen this window: keeps its series
+    assert _values(reader, "m", "conversation_id") == {"a": 2, "b": 1, "other": 2}
+    # The value table is per window: the next window tracks new values again.
+    gauges.add("m", 1, {"conversation_id": "c"})
+    assert _values(reader, "m", "conversation_id") == {"c": 1}
+
+
+def test_value_cap_is_per_dimension_key_and_per_metric():
+    gauges, reader = _gauges(1)
+    gauges.add("m", 1, {"conversation_id": "a", "le": "0.01"})
+    gauges.add("m", 1, {"conversation_id": "b", "model_name": "x"})
+    gauges.add("n", 1, {"conversation_id": "b"})
+    assert collect(reader) == {
+        "m": (
+            "",
+            [
+                ({"conversation_id": "a", "le": "0.01"}, 1),
+                ({"conversation_id": "other", "model_name": "x"}, 1),
+            ],
+        ),
+        "n": ("", [({"conversation_id": "b"}, 1)]),
+    }
 
 
 def test_concurrent_adds(window):

@@ -30,6 +30,8 @@ from agentarts_instrumentation.exporter.buffer import BufferedOtlpExporter
 from agentarts_instrumentation.openjiuwen import inject as inject_module
 from agentarts_instrumentation.openjiuwen.inject import (
     ENV_APM_ENABLE,
+    ENV_LABEL_PROJECT_ID,
+    ENV_PROJECT_ID,
     ENV_RESOURCE_ID,
     ENV_TOKEN,
     _host_otlp_conflict,
@@ -751,3 +753,24 @@ def test_r3b_failure_retried_then_dropped(make_span):
     assert [s.name for s in inner.exported] == ["r3b-probe"]  # span not lost after successful retry
     assert any("retrying after backoff" in m for m in captor.messages), captor.messages
     assert not any("drop" in m for m in captor.messages), captor.messages
+
+
+def test_project_id_label_variable_is_case_sensitive(tmp_path, monkeypatch):
+    """AGENTARTS_PROJECT_ID is the label source and is matched exactly; the
+    lowercase access variable (the header's projectid) does not fill it."""
+    env_file = tmp_path / "agentarts.env"
+    env_file.write_text("agentarts_project_id=header-project\n", encoding="utf-8")
+    monkeypatch.setenv("agentarts_env_file", str(env_file))
+    monkeypatch.delenv(ENV_PROJECT_ID, raising=False)
+    monkeypatch.delenv(ENV_LABEL_PROJECT_ID, raising=False)
+    settings = _load_settings()
+    assert settings[ENV_PROJECT_ID] == "header-project"
+    assert ENV_LABEL_PROJECT_ID not in settings
+
+    env_file.write_text(
+        "agentarts_project_id=header-project\nAGENTARTS_PROJECT_ID=label-project\n",
+        encoding="utf-8",
+    )
+    settings = _load_settings()
+    assert settings[ENV_PROJECT_ID] == "header-project"
+    assert settings[ENV_LABEL_PROJECT_ID] == "label-project"

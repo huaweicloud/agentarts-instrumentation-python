@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Probe metric wiring: access settings → MetricsConfig (spec V3).
+"""Probe metric wiring: access settings → MetricsConfig (spec v4 §3.7).
 
 The trace channel is unaffected whenever the metric channel stays off.
 """
@@ -11,6 +11,7 @@ import agentarts_instrumentation.openjiuwen.inject as inj
 import pytest
 from agentarts_instrumentation import MetricsConfig
 from agentarts_instrumentation.metrics import MetricPipeline
+from agentarts_instrumentation.openjiuwen._version import __version__
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 
@@ -20,9 +21,6 @@ def _settings(**overrides) -> dict:
         inj.ENV_METRIC_TOKEN: "access-code",
         inj.ENV_PROJECT_ID: "project-1",
         inj.ENV_METRIC_PROM_ID: "prom-1",
-        inj.ENV_DEPLOY_ENV: "prod",
-        inj.ENV_NAMESPACE: "ns",
-        inj.ENV_APP_NAME: "app",
     }
     settings.update(overrides)
     return settings
@@ -39,34 +37,37 @@ def test_metrics_config_from_complete_settings():
         "promid": "prom-1",
     }
     assert config.attributes == {
-        "env": "prod",
-        "namespace": "ns",
-        "app_name": "app",
-        "agent_name": "agent-1",
+        "resource_id": "agent-1",
+        "resource_type": "agent",
+        "probe_version": __version__,
     }
 
 
-def test_optional_labels_are_added_when_set():
+def test_project_id_label_comes_from_its_own_variable():
+    config = inj._metrics_config(_settings(**{inj.ENV_LABEL_PROJECT_ID: "label-project"}), "agent-1")
+    assert config.attributes["agentarts_project_id"] == "label-project"
+
+
+def test_resource_type_comes_from_settings():
+    config = inj._metrics_config(_settings(**{inj.ENV_RESOURCE_TYPE: "workflow"}), "agent-1")
+    assert config.attributes["resource_type"] == "workflow"
+
+
+def test_retired_label_variables_are_ignored():
     config = inj._metrics_config(
         _settings(
             **{
-                inj.ENV_AGENT_NAME: "My Agent",
-                inj.ENV_REGION: "cn-southwest-2",
-                inj.ENV_AGENT_VERSION: "1.2.3",
-                inj.ENV_TENANT_ID: "tenant-1",
+                "agentarts_deploy_env": "prod",
+                "agentarts_namespace": "ns",
+                "agentarts_app_name": "app",
+                "agentarts_region": "cn-southwest-2",
+                "agentarts_agent_version": "1.2.3",
+                "agentarts_tenant_id": "tenant-1",
             }
         ),
         "agent-1",
     )
-    assert config.attributes == {
-        "env": "prod",
-        "namespace": "ns",
-        "app_name": "app",
-        "agent_name": "My Agent",
-        "region": "cn-southwest-2",
-        "agent_version": "1.2.3",
-        "tenant_id": "tenant-1",
-    }
+    assert set(config.attributes) == {"resource_id", "resource_type", "probe_version"}
 
 
 def test_probe_config_satisfies_the_required_labels():
@@ -90,9 +91,6 @@ def test_metrics_off_without_any_metric_variable():
         inj.ENV_METRIC_TOKEN,
         inj.ENV_PROJECT_ID,
         inj.ENV_METRIC_PROM_ID,
-        inj.ENV_DEPLOY_ENV,
-        inj.ENV_NAMESPACE,
-        inj.ENV_APP_NAME,
     ],
 )
 def test_metrics_off_when_incomplete(missing):

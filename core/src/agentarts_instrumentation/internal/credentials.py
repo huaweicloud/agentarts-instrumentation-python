@@ -36,15 +36,12 @@ ENV_METRIC_ENDPOINT = "agentarts_agentops_aom_exporter_endpoint"
 ENV_METRIC_TOKEN = "agentarts_agentops_aom_access_code"
 ENV_METRIC_PROM_ID = "agentarts_agentops_aom_prometheus_id"
 ENV_AOM_ENABLE = "agentarts_agentops_otel_agent_aom_enable"
-
-#: Public metric labels (probe-owned names): ``env`` / ``namespace`` /
-#: ``app_name`` are required by the platform, the rest are optional.
-ENV_DEPLOY_ENV = "agentarts_deploy_env"
-ENV_NAMESPACE = "agentarts_namespace"
-ENV_APP_NAME = "agentarts_app_name"
-ENV_REGION = "agentarts_region"
-ENV_AGENT_VERSION = "agentarts_agent_version"
-ENV_TENANT_ID = "agentarts_tenant_id"
+#: Source of the optional ``agentarts_project_id`` metric label. A different
+#: variable from the lowercase access one above (the header's projectid), so
+#: it is matched by exact name only.
+ENV_LABEL_PROJECT_ID = "AGENTARTS_PROJECT_ID"
+#: Keys resolved by exact name (no case folding).
+_EXACT_KEYS = (ENV_LABEL_PROJECT_ID,)
 
 #: Default AgentArts access gateway (cn-southwest-2); AgentArts only
 #: exposes a gRPC channel there (measured 2026-11).
@@ -65,12 +62,7 @@ _SETTINGS_KEYS = (
     ENV_METRIC_TOKEN,
     ENV_METRIC_PROM_ID,
     ENV_AOM_ENABLE,
-    ENV_DEPLOY_ENV,
-    ENV_NAMESPACE,
-    ENV_APP_NAME,
-    ENV_REGION,
-    ENV_AGENT_VERSION,
-    ENV_TENANT_ID,
+    ENV_LABEL_PROJECT_ID,
 )
 
 
@@ -140,7 +132,8 @@ def _load_settings(default_env_file: str = "") -> dict[str, str]:
     settings: dict[str, str] = {}
     for key in _SETTINGS_KEYS:
         for source in (os.environ, file_settings):
-            value = _lookup(source, key).strip()
+            raw = source.get(key, "") if key in _EXACT_KEYS else _lookup(source, key)
+            value = raw.strip()
             if value:
                 settings[key] = value
                 break
