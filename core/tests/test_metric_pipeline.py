@@ -29,7 +29,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.trace import Status, StatusCode
 
-STATIC = {"env": "prod", "namespace": "ns", "app_name": "app", "agent_name": "agent-1"}
+STATIC = {"resource_id": "agent-1", "resource_type": "agent", "probe_version": "0.0.0-test"}
 
 
 def _derivation(span, attrs):
@@ -116,13 +116,31 @@ def test_shutdown_exports_the_last_window(make_span):
 
 
 def test_missing_required_label_fails_fast():
-    with pytest.raises(ValueError, match="env, app_name, agent_name"):
+    with pytest.raises(ValueError, match="resource_id, probe_version"):
         MetricPipeline(
-            MetricsConfig(endpoint="aom-access.example.com", attributes={"namespace": "ns"}),
+            MetricsConfig(
+                endpoint="aom-access.example.com", attributes={"resource_type": "agent"}
+            ),
             "svc",
             _derivation,
             reader=InMemoryMetricReader(),
         )
+
+
+def test_resource_carries_only_the_service_name(make_span):
+    recorder = _RecordingMetricExporter()
+    reader = PeriodicExportingMetricReader(
+        recorder, export_interval_millis=600_000, export_timeout_millis=5_000
+    )
+    pipeline = MetricPipeline(
+        _metrics_config(), "AgentArts.agent-1.default", _derivation, reader=reader
+    )
+    pipeline.observe(make_span(attributes={"count.a": 1}))
+    pipeline.shutdown()
+    resource = recorder.exports[0].resource_metrics[0].resource
+    # Resource.create() would add the SDK's random service.instance.id, which
+    # AOM shows as the instance label.
+    assert dict(resource.attributes) == {"service.name": "AgentArts.agent-1.default"}
 
 
 def test_build_exporter_rejects_preset_without_metric_derivation():

@@ -303,15 +303,20 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
   `ObservableGauge`，**unit 为空**——AOM 按 unit 给指标名加后缀（`1` → `_ratio`、`s` → `_seconds`），
   空 unit 才原样保留平台查询用的名字；**OTel 采集周期就是窗口边界**——回调在同一把锁内
   "快照 + 清零"，本周期无事件则不产出（实测 SDK 不会重发上一周期的值）。窗口 / 上报周期 =
-  `MetricsConfig.export_interval_ms`，默认 60 秒。
+  `MetricsConfig.export_interval_ms`，默认 60 秒。每指标、每窗口、每个维度最多 64 个取值，
+  超出的新取值归并 `other`（`conversation_id` / `user_id` 必填后的基数闸门）；每指标 label
+  组合上限 16384，超出丢弃并告警一次。
 - **私有 MeterProvider**（不调用 `metrics.set_meter_provider()`）+ `PeriodicExportingMetricReader`
   + 官方 OTLP metric exporter → AOM。采集器的 `shutdown()` 会做最后一次采集 + 导出（实测），
   所以最后一个窗口不丢。官方 exporter 外包一层去掉 exemplar 的薄包装：otel 1.28 的官方 encoder
-  对没有 span 上下文的 exemplar 会抛异常，而窗口 Gauge 的回调线程永远没有 span。
+  对没有 span 上下文的 exemplar 会抛异常，而窗口 Gauge 的回调线程永远没有 span。resource 直接用
+  `Resource({...})` 构造、不走 `Resource.create()`：后者的 `ServiceInstanceIdResourceDetector` 会按进程
+  生成 `service.instance.id`，AOM 把它映射成 `instance` label。
 - **独立通道**：`MetricsConfig`（endpoint / protocol / headers / attributes /
   `export_interval_ms` / `export_timeout_ms`）经 `ExporterConfig.metrics` 传入；trace 走
   APM、指标走 AOM，端点、token、header 都不同。`metrics=None` 时 trace 链路行为完全不变。
-  必填公共 label（`env` / `namespace` / `app_name` / `agent_name`）缺任一 → 构造期 `ValueError`。
+  必填常量 label（`resource_id` / `resource_type` / `probe_version`）缺任一 → 构造期 `ValueError`；
+  `agentarts_project_id` 可选（探针读 `AGENTARTS_PROJECT_ID`）；`user_id` / `conversation_id` 由派生从每个 span 读。
 - **接入事实（实测 2026-12-15，cn-southwest-2）**：指标接入主机
   `aom-access.<region>.myhuaweicloud.com`（gRPC over TLS；HTTP `/v1/metrics` 也通）；header
   `authorization: Bearer <aom_access_code>`、`projectid`、`promid`，gRPC 下键必须小写。接入变量名

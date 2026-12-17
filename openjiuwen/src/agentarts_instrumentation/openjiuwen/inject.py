@@ -52,23 +52,18 @@ from pathlib import Path
 from agentarts_instrumentation.internal.credentials import (
     DEFAULT_ENDPOINT,
     ENV_AGENT_NAME,
-    ENV_AGENT_VERSION,
     ENV_AOM_ENABLE,
     ENV_APM_ENABLE,
-    ENV_APP_NAME,
-    ENV_DEPLOY_ENV,
     ENV_DOMAIN_ID,
     ENV_ENDPOINT,
     ENV_FILE,
+    ENV_LABEL_PROJECT_ID,
     ENV_METRIC_ENDPOINT,
     ENV_METRIC_PROM_ID,
     ENV_METRIC_TOKEN,
-    ENV_NAMESPACE,
     ENV_PROJECT_ID,
-    ENV_REGION,
     ENV_RESOURCE_ID,
     ENV_RESOURCE_TYPE,
-    ENV_TENANT_ID,
     ENV_TOKEN,
     ENV_USER_ID,
     _load_settings,
@@ -85,14 +80,13 @@ from agentarts_instrumentation.internal.inject import (
     remove_pth as _remove_pth_generic,
 )
 from agentarts_instrumentation.semconv import (
-    L_AGENT_NAME,
-    L_AGENT_VERSION,
-    L_APP_NAME,
-    L_ENV,
-    L_NAMESPACE,
-    L_REGION,
-    L_TENANT_ID,
+    L_PROBE_VERSION,
+    L_PROJECT_ID,
+    L_RESOURCE_ID,
+    L_RESOURCE_TYPE,
 )
+
+from ._version import __version__
 
 _PTH_NAME = "agentarts_instrumentation_openjiuwen_inject.pth"
 #: The .pth imports this module so its module-level main() arms the
@@ -130,15 +124,7 @@ def _metrics_configurable(settings: dict[str, str]) -> bool:
         return False
     return all(
         settings.get(name)
-        for name in (
-            ENV_METRIC_ENDPOINT,
-            ENV_METRIC_TOKEN,
-            ENV_PROJECT_ID,
-            ENV_METRIC_PROM_ID,
-            ENV_DEPLOY_ENV,
-            ENV_NAMESPACE,
-            ENV_APP_NAME,
-        )
+        for name in (ENV_METRIC_ENDPOINT, ENV_METRIC_TOKEN, ENV_PROJECT_ID, ENV_METRIC_PROM_ID)
     )
 
 
@@ -152,19 +138,15 @@ def _metrics_config(settings: dict[str, str], agent_id: str):
         return None
     from agentarts_instrumentation import MetricsConfig
 
+    # Constant public labels; user_id / conversation_id are read from each
+    # span by the derivation.
     attributes = {
-        L_ENV: settings[ENV_DEPLOY_ENV],
-        L_NAMESPACE: settings[ENV_NAMESPACE],
-        L_APP_NAME: settings[ENV_APP_NAME],
-        L_AGENT_NAME: settings.get(ENV_AGENT_NAME) or agent_id,
+        L_RESOURCE_ID: agent_id,
+        L_RESOURCE_TYPE: settings.get(ENV_RESOURCE_TYPE) or "agent",
+        L_PROBE_VERSION: __version__,
     }
-    for label, name in (
-        (L_REGION, ENV_REGION),
-        (L_AGENT_VERSION, ENV_AGENT_VERSION),
-        (L_TENANT_ID, ENV_TENANT_ID),
-    ):
-        if settings.get(name):
-            attributes[label] = settings[name]
+    if settings.get(ENV_LABEL_PROJECT_ID):
+        attributes[L_PROJECT_ID] = settings[ENV_LABEL_PROJECT_ID]
     return MetricsConfig(
         endpoint=settings[ENV_METRIC_ENDPOINT],
         protocol="grpc",
@@ -255,8 +237,7 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
     ):
         print(
             f"{_TAG} skip metrics: need {ENV_METRIC_ENDPOINT} / {ENV_METRIC_TOKEN} / "
-            f"{ENV_PROJECT_ID} / {ENV_METRIC_PROM_ID} / {ENV_DEPLOY_ENV} / {ENV_NAMESPACE} / "
-            f"{ENV_APP_NAME} (or {ENV_AOM_ENABLE} is off)",
+            f"{ENV_PROJECT_ID} / {ENV_METRIC_PROM_ID} (or {ENV_AOM_ENABLE} is off)",
             file=sys.stderr,
         )
 

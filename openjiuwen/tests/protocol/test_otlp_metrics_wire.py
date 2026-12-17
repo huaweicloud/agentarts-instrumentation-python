@@ -73,7 +73,7 @@ def _decode(request) -> dict:
 def test_agentarts_metrics_on_the_wire(metrics_receiver, make_span):
     port, received = metrics_receiver
     endpoint = f"127.0.0.1:{port}"
-    static = {"env": "prod", "namespace": "ns", "app_name": "app", "agent_name": "agent-1"}
+    static = {"resource_id": "agent-1", "resource_type": "agent", "probe_version": "0.0.0-test"}
     pipeline = MetricPipeline(
         MetricsConfig(
             endpoint=endpoint,
@@ -88,11 +88,15 @@ def test_agentarts_metrics_on_the_wire(metrics_receiver, make_span):
         derive_agentarts_metrics,
     )
     projection = Projection(preset="agentarts")
+    session = {"gen_ai.user.id": "user-1", "gen_ai.conversation.id": "session-1"}
     for raw in (
-        make_span(name="agent.main.s1", attributes={"openjiuwen.trace.root": True}),
+        make_span(
+            name="agent.main.s1", attributes={"openjiuwen.trace.root": True, **session}
+        ),
         make_span(
             name="llm",
             attributes={
+                **session,
                 "gen_ai.operation.name": "chat",
                 "gen_ai.system": "openjiuwen",
                 "gen_ai.provider.name": "deepseek",
@@ -108,6 +112,7 @@ def test_agentarts_metrics_on_the_wire(metrics_receiver, make_span):
         make_span(
             name="tool.read",
             attributes={
+                **session,
                 "gen_ai.tool.name": "read_file",
                 "gen_ai.tool.call.arguments": json.dumps(
                     {"file_path": "/work/skills/pdf/SKILL.md"}
@@ -125,13 +130,15 @@ def test_agentarts_metrics_on_the_wire(metrics_receiver, make_span):
     assert metadata["authorization"] == "Bearer test-access-code"
     assert metadata["projectid"] == "project-1"
     assert metadata["promid"] == "prom-1"
-    assert _attrs(request.resource_metrics[0].resource)["service.name"] == "AgentArts.agent-1.default"
+    resource = _attrs(request.resource_metrics[0].resource)
+    assert resource["service.name"] == "AgentArts.agent-1.default"
+    assert "service.instance.id" not in resource  # AOM would show it as the instance label
 
     wire = _decode(request)
     assert set(wire) == {
         "genai_call_count",
         "genai_call_duration_seconds_sum",
-        "genai_call_seconds_bucket",
+        "genai_call_duration_seconds_bucket",
         "genai_time_to_first_token_seconds_sum",
         "genai_time_to_first_token_seconds_bucket",
         "genai_token_usage_count",
@@ -141,35 +148,23 @@ def test_agentarts_metrics_on_the_wire(metrics_receiver, make_span):
         assert metric["unit"] == ""
         assert all(point["exemplars"] == 0 for point in metric["points"])
 
-    agent = {**static, "gen_ai_operation_type": "agent", "gen_ai_operation_name": "invoke_agent"}
-    llm = {
-        **static,
-        "gen_ai_operation_type": "llm",
-        "gen_ai_operation_name": "chat",
-        "provider": "deepseek",
-        "target_name": "deepseek-v4-2026",
-    }
-    tool = {
-        **static,
-        "gen_ai_operation_type": "tool",
-        "gen_ai_operation_name": "execute_tool",
-        "target_name": "read_file",
-    }
+    public = {**static, "user_id": "user-1", "conversation_id": "session-1"}
+    agent = {**public, "span_kind": "AGENT"}
+    llm = {**public, "span_kind": "LLM", "model_name": "deepseek-v4-2026"}
+    tool = {**public, "span_kind": "TOOL"}
 
     def points(name):
-        return sorted(
-            wire[name]["points"], key=lambda point: point["attrs"]["gen_ai_operation_type"]
-        )
+        return sorted(wire[name]["points"], key=lambda point: point["attrs"]["span_kind"])
 
     calls = points("genai_call_count")
     assert [(point["attrs"], point["value"]) for point in calls] == [(agent, 1), (llm, 1), (tool, 1)]
     durations = points("genai_call_duration_seconds_sum")
     assert [point["attrs"] for point in durations] == [agent, llm, tool]
     assert [point["value"] for point in durations] == pytest.approx([1e-9, 1e-9, 1e-9])
-    buckets = wire["genai_call_seconds_bucket"]["points"]
+    buckets = wire["genai_call_duration_seconds_bucket"]["points"]
     assert len(buckets) == 3 * 15
     assert all(point["value"] == 1 for point in buckets)
-    agent_buckets = [point for point in buckets if point["attrs"]["gen_ai_operation_type"] == "agent"]
+    agent_buckets = [point for point in buckets if point["attrs"]["span_kind"] == "AGENT"]
     assert {point["attrs"]["le"] for point in agent_buckets} == {
         "0.01", "0.02", "0.04", "0.08", "0.16", "0.32", "0.64", "1.28",
         "2.56", "5.12", "10.24", "20.48", "40.96", "81.92", "+Inf",
@@ -177,15 +172,18 @@ def test_agentarts_metrics_on_the_wire(metrics_receiver, make_span):
     assert points("genai_time_to_first_token_seconds_sum") == [
         {"attrs": llm, "value": pytest.approx(0.303), "exemplars": 0}
     ]
-    # TTFT 0.303 s: every bucket from 0.32 up, plus +Inf.
-    assert len(wire["genai_time_to_first_token_seconds_bucket"]["points"]) == 10
-    token_labels = {key: value for key, value in llm.items() if key != "gen_ai_operation_name"}
+    # TTFT 0.303 s: every bucket of the TTFT set from 0.5 up, plus +Inf.
+    ttft_buckets = wire["genai_time_to_first_token_seconds_bucket"]["points"]
+    assert {point["attrs"]["le"] for point in ttft_buckets} == {
+        "0.5", "0.75", "1", "2.5", "5", "7.5", "10", "+Inf",
+    }
+    assert all(point["attrs"] == {**llm, "le": point["attrs"]["le"]} for point in ttft_buckets)
     tokens = sorted(
         wire["genai_token_usage_count"]["points"], key=lambda point: point["attrs"]["usage_type"]
     )
     assert [(point["attrs"], point["value"]) for point in tokens] == [
-        ({**token_labels, "usage_type": "cache_creation"}, 2),
-        ({**token_labels, "usage_type": "cache_read"}, 10),
-        ({**token_labels, "usage_type": "input"}, 100),
-        ({**token_labels, "usage_type": "output"}, 20),
+        ({**llm, "usage_type": "cache_creation"}, 2),
+        ({**llm, "usage_type": "cache_read"}, 10),
+        ({**llm, "usage_type": "input"}, 100),
+        ({**llm, "usage_type": "output"}, 20),
     ]

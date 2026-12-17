@@ -57,6 +57,7 @@ K_RESOURCE_TYPE = "gen_ai.resource.type"
 K_USER_ID = "gen_ai.user.id"
 K_PROJECT_ID = "gen_ai.project.id"
 K_DOMAIN_ID = "domain.id"
+K_CONVERSATION_ID = "gen_ai.conversation.id"
 
 # ---- Span attribute keys read by the metric derivation ----
 K_REQUEST_MODEL = "gen_ai.request.model"
@@ -72,33 +73,32 @@ K_ERROR_TYPE = "error.type"
 M_CALL_COUNT = "genai_call_count"
 M_CALL_ERRORS_COUNT = "genai_call_errors_count"
 M_CALL_DURATION_SUM = "genai_call_duration_seconds_sum"
-M_CALL_DURATION_BUCKET = "genai_call_seconds_bucket"
+M_CALL_DURATION_BUCKET = "genai_call_duration_seconds_bucket"
 M_TTFT_SUM = "genai_time_to_first_token_seconds_sum"
 M_TTFT_BUCKET = "genai_time_to_first_token_seconds_bucket"
 M_TOKEN_USAGE = "genai_token_usage_count"
 
-# ---- Metric labels (spec §4.2 / §4.3) ----
-L_ENV = "env"
-L_REGION = "region"
-L_NAMESPACE = "namespace"
-L_APP_NAME = "app_name"
-L_AGENT_NAME = "agent_name"
-L_AGENT_VERSION = "agent_version"
-L_TENANT_ID = "tenant_id"
-L_OPERATION_TYPE = "gen_ai_operation_type"
-L_OPERATION_NAME = "gen_ai_operation_name"
-L_PROVIDER = "provider"
-L_TARGET_NAME = "target_name"
+# ---- Metric labels (spec v4 §4.2 / §4.3) ----
 L_ERROR_TYPE = "error_type"
 L_BUCKET_LE = "le"
 L_USAGE_TYPE = "usage_type"
+L_RESOURCE_ID = "resource_id"
+L_RESOURCE_TYPE = "resource_type"
+L_USER_ID = "user_id"
+L_CONVERSATION_ID = "conversation_id"
+L_PROJECT_ID = "agentarts_project_id"
+L_PROBE_VERSION = "probe_version"
+L_SPAN_KIND = "span_kind"
+L_MODEL_NAME = "model_name"
 
-#: Public labels the platform requires on every metric data point.
-REQUIRED_METRIC_LABELS = (L_ENV, L_NAMESPACE, L_APP_NAME, L_AGENT_NAME)
+#: Constant public labels the platform requires on every metric data point
+#: (the derivation reads user_id / conversation_id from each span).
+REQUIRED_METRIC_LABELS = (L_RESOURCE_ID, L_RESOURCE_TYPE, L_PROBE_VERSION)
 
 __all__ = [
     "K_AGENT_NAME",
     "K_CACHE_WRITE",
+    "K_CONVERSATION_ID",
     "K_DOMAIN_ID",
     "K_ERROR_RECOVERED",
     "K_ERROR_TYPE",
@@ -128,20 +128,17 @@ __all__ = [
     "K_USAGE_OUTPUT",
     "K_USAGE_TOTAL",
     "K_USER_ID",
-    "L_AGENT_NAME",
-    "L_AGENT_VERSION",
-    "L_APP_NAME",
     "L_BUCKET_LE",
-    "L_ENV",
+    "L_CONVERSATION_ID",
     "L_ERROR_TYPE",
-    "L_NAMESPACE",
-    "L_OPERATION_NAME",
-    "L_OPERATION_TYPE",
-    "L_PROVIDER",
-    "L_REGION",
-    "L_TARGET_NAME",
-    "L_TENANT_ID",
+    "L_MODEL_NAME",
+    "L_PROBE_VERSION",
+    "L_PROJECT_ID",
+    "L_RESOURCE_ID",
+    "L_RESOURCE_TYPE",
+    "L_SPAN_KIND",
     "L_USAGE_TYPE",
+    "L_USER_ID",
     "M_CALL_COUNT",
     "M_CALL_DURATION_BUCKET",
     "M_CALL_DURATION_SUM",
