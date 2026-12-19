@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
@@ -428,6 +429,7 @@ class MetricPipeline:
             resource=Resource({"service.name": service_name} if service_name else {}),
         )
         self._derivation = derivation
+        self._shutdown_timeout_ms = config.shutdown_timeout_ms
         self._window = WindowGaugeMetrics(
             self._provider.get_meter("agentarts_instrumentation", __version__),
             config.attributes,
@@ -439,10 +441,27 @@ class MetricPipeline:
         for name, delta, dims in self._derivation(span, attrs):
             self._window.add(name, delta, dims)
 
-    def shutdown(self) -> None:
-        """Final collect + export of the last window, then close the channel."""
+    def force_flush(self, timeout_millis: float = 10_000) -> bool:
+        """Collect and export the current window early."""
         try:
-            self._provider.shutdown()
+            return bool(self._provider.force_flush(timeout_millis=timeout_millis))
+        except Exception as exc:  # noqa: BLE001 - flush must never raise
+            logger.warning("metric pipeline force_flush failed: %s", exc)
+            return False
+
+    def shutdown(self) -> None:
+        """Export the last window, then close within the shutdown budget."""
+        budget = self._shutdown_timeout_ms
+        deadline = time.monotonic() + budget / 1000.0
+        try:
+            # 70% reserved for the final flush; in-flight RPCs still bounded
+            # by export_timeout_ms.
+            self._provider.force_flush(timeout_millis=budget * 0.7)
+        except Exception as exc:  # noqa: BLE001 - shutdown must stay idempotent
+            logger.warning("metric pipeline final flush failed: %s", exc)
+        remaining = max((deadline - time.monotonic()) * 1000, budget * 0.3)
+        try:
+            self._provider.shutdown(timeout_millis=remaining)
         except Exception as exc:  # noqa: BLE001 - shutdown must stay idempotent
             logger.warning("metric pipeline shutdown failed: %s", exc)
 

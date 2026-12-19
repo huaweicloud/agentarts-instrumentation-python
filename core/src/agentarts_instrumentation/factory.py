@@ -50,6 +50,7 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
         transform=lambda span: project_span(span, effective),
         on_span=pipeline.observe if pipeline is not None else None,
         on_shutdown=pipeline.shutdown if pipeline is not None else None,
+        on_flush=pipeline.force_flush if pipeline is not None else None,
     )
 
 

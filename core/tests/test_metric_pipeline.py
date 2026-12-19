@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 import pytest
 from agentarts_instrumentation import MetricsConfig
@@ -206,6 +207,7 @@ def test_build_exporter_without_metrics_is_unchanged():
         assert isinstance(projected, TransformingSpanExporter)
         assert projected._on_span is None
         assert projected._on_shutdown is None
+        assert projected._on_flush is None
     finally:
         plain.shutdown()
         projected.shutdown()
@@ -224,6 +226,7 @@ def test_build_exporter_wires_metric_hooks():
         assert isinstance(exporter, TransformingSpanExporter)
         assert exporter._on_span is not None
         assert exporter._on_shutdown is not None
+        assert exporter._on_flush is not None
     finally:
         exporter.shutdown()
 
@@ -372,3 +375,91 @@ def test_shutdown_resends_pending_windows(make_span):
     assert len(flaky.exports) == 2
     assert _values(flaky.exports[1], "count.a") == [7]
     assert flaky.shutdown_count == 1
+
+
+def test_force_flush_exports_the_current_window_once(make_span):
+    recorder = _RecordingMetricExporter()
+    reader = PeriodicExportingMetricReader(
+        recorder, export_interval_millis=600_000, export_timeout_millis=5_000
+    )
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=reader)
+    pipeline.observe(make_span(attributes={"count.a": 4}))
+    try:
+        assert pipeline.force_flush(timeout_millis=1_000) is True
+        assert len(recorder.exports) == 1
+        assert _values(recorder.exports[0], "count.a") == [4]
+    finally:
+        pipeline.shutdown()
+    assert len(recorder.exports) == 1
+
+
+def test_shutdown_exports_last_window_once_within_budget(make_span):
+    recorder = _RecordingMetricExporter()
+    reader = PeriodicExportingMetricReader(
+        recorder, export_interval_millis=600_000, export_timeout_millis=5_000
+    )
+    pipeline = MetricPipeline(
+        _metrics_config(shutdown_timeout_ms=500), "svc", _derivation, reader=reader
+    )
+    pipeline.observe(make_span(attributes={"count.a": 9}))
+    started = time.monotonic()
+    pipeline.shutdown()
+    assert time.monotonic() - started < 2.0
+    assert len(recorder.exports) == 1
+    assert _values(recorder.exports[0], "count.a") == [9]
+
+
+def test_pipeline_force_flush_failure_is_swallowed(monkeypatch, caplog):
+    reader = InMemoryMetricReader()
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=reader)
+
+    def boom(timeout_millis=10_000):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(pipeline._provider, "force_flush", boom)
+    with caplog.at_level(logging.WARNING):
+        assert pipeline.force_flush() is False
+    assert any("force_flush failed" in record.getMessage() for record in caplog.records)
+    pipeline.shutdown()
+
+
+def test_force_flush_runs_trace_then_metrics():
+    order: list = []
+
+    class _Inner(SpanExporter):
+        def export(self, spans):
+            return SpanExportResult.SUCCESS
+
+        def force_flush(self, timeout_millis=30000):
+            order.append(("trace", timeout_millis))
+            return True
+
+    def metric_flush(timeout_millis):
+        order.append(("metrics", timeout_millis))
+        return True
+
+    exporter = TransformingSpanExporter(_Inner(), transform=lambda span: span, on_flush=metric_flush)
+    assert exporter.force_flush(timeout_millis=1234) is True
+    assert order == [("trace", 1234), ("metrics", 1234)]
+
+
+def test_force_flush_metric_failure_is_isolated(caplog):
+    class _Inner(SpanExporter):
+        def export(self, spans):
+            return SpanExportResult.SUCCESS
+
+        def force_flush(self, timeout_millis=30000):
+            return False
+
+    def bad_flush(timeout_millis):
+        raise RuntimeError("boom")
+
+    exporter = TransformingSpanExporter(_Inner(), transform=lambda span: span, on_flush=bad_flush)
+    with caplog.at_level(logging.WARNING):
+        assert exporter.force_flush() is False
+    assert any("metric observer flush failed" in record.getMessage() for record in caplog.records)
+
+    exporter = TransformingSpanExporter(
+        _Inner(), transform=lambda span: span, on_flush=lambda timeout_millis: True
+    )
+    assert exporter.force_flush() is False

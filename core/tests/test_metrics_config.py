@@ -19,6 +19,7 @@ def test_metrics_config_defaults():
     assert config.protocol == "grpc"
     assert config.export_interval_ms == 60000
     assert config.export_timeout_ms == 30000
+    assert config.shutdown_timeout_ms == 10000
     assert config.headers == {}
     assert config.attributes == {}
 

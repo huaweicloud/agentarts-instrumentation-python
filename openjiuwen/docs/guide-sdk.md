@@ -220,7 +220,7 @@ close_agent_run_span(handle, session_id=...)  # wrap-up + best-effort closing of
 | `flush_interval_ms` | `500` | 后台线程批量节奏 |
 | `otlp_timeout_ms` | `30000` | 单次 RPC 超时（小值在慢网关下会整批 DEADLINE_EXCEEDED） |
 | `export_attempts` | `5` | 失败批次重试次数，指数退避 1/2/4/8s，耗尽才丢弃 |
-| `metrics` | None | 指标通道配置 `MetricsConfig`（endpoint / protocol / headers / attributes / `export_interval_ms=60000` / `export_timeout_ms`）；`None` 关闭指标。指标走 AOM，与 trace 的端点、token、header 相互独立；`attributes` 必须带必填常量 label `resource_id` / `resource_type` / `probe_version`（缺任一构造期报错）；`agentarts_project_id` 可选；`user_id` / `conversation_id` 由派生从每个 span 读（design.md §4.7） |
+| `metrics` | None | 指标通道配置 `MetricsConfig`（endpoint / protocol / headers / attributes / `export_interval_ms=60000` / `export_timeout_ms=30000` / `shutdown_timeout_ms=10000`）；`None` 关闭指标。指标走 AOM，与 trace 的端点、token、header 相互独立；`attributes` 必须带必填常量 label `resource_id` / `resource_type` / `probe_version`（缺任一构造期报错）；`agentarts_project_id` 可选；`user_id` / `conversation_id` 由派生从每个 span 读（design.md §4.7） |
 
 `Projection` 常用项：`preset="agentarts"`（平台语义派生）、`service_name`（平台服务命名）、`attributes`（公共属性注入）、`drop`（正则删属性）、`rename`、`truncate`（超长截断）。
 

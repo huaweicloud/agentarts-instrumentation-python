@@ -79,8 +79,9 @@ class TransformingSpanExporter(SpanExporter):
     ``on_span`` is the metric hook: called once per successfully projected
     clone (filtered and fallback spans are not reported), so the observer
     reads platform semantics that are already complete on the clone.
-    ``on_shutdown`` runs after the wrapped exporter has shut down. Neither
-    may ever disturb the export path.
+    ``on_shutdown`` runs after the wrapped exporter has shut down, and
+    ``on_flush`` runs after the wrapped exporter's force_flush. None may
+    ever disturb the export path.
     """
 
     def __init__(
@@ -89,11 +90,13 @@ class TransformingSpanExporter(SpanExporter):
         transform: SpanTransform,
         on_span: Callable[[ReadableSpan], None] | None = None,
         on_shutdown: Callable[[], None] | None = None,
+        on_flush: Callable[[float], bool] | None = None,
     ) -> None:
         self._exporter = exporter
         self._transform = transform
         self._on_span = on_span
         self._on_shutdown = on_shutdown
+        self._on_flush = on_flush
         self._observer_warned = False
 
     @property
@@ -132,8 +135,16 @@ class TransformingSpanExporter(SpanExporter):
         return self._exporter.export(projected)
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
-        """Delegates to the wrapped exporter."""
-        return self._exporter.force_flush(timeout_millis=timeout_millis)
+        """Delegates to the wrapped exporter, then flushes the metric observer."""
+        flushed = self._exporter.force_flush(timeout_millis=timeout_millis)
+        if self._on_flush is not None:
+            try:
+                metric_flushed = bool(self._on_flush(timeout_millis))
+            except Exception as exc:  # noqa: BLE001 - flush must not raise
+                logger.warning("metric observer flush failed: %s", exc)
+                metric_flushed = False
+            flushed = bool(flushed) and metric_flushed
+        return flushed
 
     def shutdown(self) -> None:
         """Delegates to the wrapped exporter, then to the metric observer."""
