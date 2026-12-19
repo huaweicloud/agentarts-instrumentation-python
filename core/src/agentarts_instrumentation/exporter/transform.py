@@ -172,7 +172,10 @@ class TransformingSpanExporter(SpanExporter):
 
     def shutdown(self) -> None:
         """Delegates to the wrapped exporter, then to the metric observer."""
-        self._exporter.shutdown()
+        try:
+            self._exporter.shutdown()
+        except Exception as exc:  # noqa: BLE001 - shutdown must still flush metrics
+            logger.warning("trace exporter shutdown failed: %s", exc)
         if self._on_shutdown is not None:
             try:
                 self._on_shutdown()

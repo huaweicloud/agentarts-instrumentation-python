@@ -251,6 +251,39 @@ def test_observer_failure_never_blocks_export(caplog, make_span):
     assert sum("metric observer failed" in record.getMessage() for record in caplog.records) == 1
 
 
+def test_build_exporter_cleans_up_pipeline_when_trace_build_fails(monkeypatch):
+    class _DummyPipeline:
+        def __init__(self):
+            self.shutdown_count = 0
+
+        def observe(self, span):
+            pass
+
+        def force_flush(self, timeout_millis=10_000):
+            return True
+
+        def shutdown(self):
+            self.shutdown_count += 1
+
+    dummy = _DummyPipeline()
+
+    def boom(config):
+        raise RuntimeError("trace build failed")
+
+    monkeypatch.setattr(
+        "agentarts_instrumentation.factory._build_metrics", lambda config, projection: dummy
+    )
+    monkeypatch.setattr("agentarts_instrumentation.factory.build_otlp_exporter", boom)
+    with pytest.raises(RuntimeError, match="trace build failed"):
+        build_exporter(
+            ExporterConfig(
+                endpoint="http://localhost:4318/v1/traces",
+                metrics=_metrics_config(),
+            )
+        )
+    assert dummy.shutdown_count == 1
+
+
 def test_filtered_spans_are_not_observed(make_span):
     inner = _RecordingSpanExporter()
     seen: list = []
