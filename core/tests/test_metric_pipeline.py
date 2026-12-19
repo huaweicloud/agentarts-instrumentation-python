@@ -15,6 +15,7 @@ from agentarts_instrumentation.factory import build_exporter
 from agentarts_instrumentation.metrics import (
     MetricPipeline,
     _ExemplarFreeExporter,
+    _RetryingWindowExporter,
     register_metric_derivation,
 )
 from agentarts_instrumentation.projection import register_derivation
@@ -81,6 +82,46 @@ class _RecordingMetricExporter(MetricExporter):
 
     def shutdown(self, timeout_millis=30_000, **kwargs) -> None:
         pass
+
+
+class _FlakyMetricExporter(_RecordingMetricExporter):
+    def __init__(self, fail_times: int = 0, raise_times: int = 0) -> None:
+        super().__init__()
+        self.fail_times = fail_times
+        self.raise_times = raise_times
+        self.shutdown_count = 0
+
+    def export(self, metrics_data, timeout_millis=10_000, **kwargs):
+        self.exports.append(metrics_data)
+        if self.raise_times:
+            self.raise_times -= 1
+            raise RuntimeError("boom")
+        if self.fail_times:
+            self.fail_times -= 1
+            return MetricExportResult.FAILURE
+        return MetricExportResult.SUCCESS
+
+    def shutdown(self, timeout_millis=30_000, **kwargs) -> None:
+        self.shutdown_count += 1
+
+
+def _values(metrics_data, name: str) -> list:
+    out = []
+    for rm in metrics_data.resource_metrics:
+        for sm in rm.scope_metrics:
+            for metric in sm.metrics:
+                if metric.name == name:
+                    out.extend(point.value for point in metric.data.data_points)
+    return sorted(out)
+
+
+def _window_data(make_span, value: int):
+    reader = InMemoryMetricReader()
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=reader)
+    pipeline.observe(make_span(attributes={"count.a": value}))
+    data = reader.get_metrics_data()
+    pipeline.shutdown()
+    return data
 
 
 def _metrics_config(**overrides) -> MetricsConfig:
@@ -260,3 +301,74 @@ def test_default_reader_wraps_the_official_exporter(monkeypatch, make_span):
     pipeline.observe(make_span(attributes={"count.a": 1}))
     pipeline.shutdown()
     assert len(inner.exports) == 1
+
+
+def test_failed_window_is_merged_into_the_next_export(make_span, caplog):
+    flaky = _FlakyMetricExporter(fail_times=1)
+    reader = PeriodicExportingMetricReader(
+        _RetryingWindowExporter(flaky),
+        export_interval_millis=600_000,
+        export_timeout_millis=5_000,
+    )
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=reader)
+    try:
+        with caplog.at_level(logging.INFO):
+            pipeline.observe(make_span(attributes={"count.a": 2}))
+            reader.collect(timeout_millis=5_000)
+            pipeline.observe(make_span(attributes={"count.a": 3}))
+            reader.collect(timeout_millis=5_000)
+        assert len(flaky.exports) == 2
+        assert _values(flaky.exports[0], "count.a") == [2]
+        assert _values(flaky.exports[1], "count.a") == [2, 3]
+        assert any("metrics export recovered" in r.getMessage() for r in caplog.records)
+    finally:
+        pipeline.shutdown()
+
+
+@pytest.mark.parametrize(
+    "limits", [{"max_pending_windows": 2}, {"max_pending_points": 2}]
+)
+def test_pending_windows_are_capped_oldest_dropped(make_span, caplog, limits):
+    flaky = _FlakyMetricExporter(fail_times=4)
+    reader = PeriodicExportingMetricReader(
+        _RetryingWindowExporter(flaky, **limits),
+        export_interval_millis=600_000,
+        export_timeout_millis=5_000,
+    )
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=reader)
+    try:
+        with caplog.at_level(logging.WARNING):
+            for value in (1, 2, 3, 4, 5):
+                pipeline.observe(make_span(attributes={"count.a": value}))
+                reader.collect(timeout_millis=5_000)
+        assert _values(flaky.exports[0], "count.a") == [1]
+        assert _values(flaky.exports[3], "count.a") == [2, 3, 4]
+        assert _values(flaky.exports[4], "count.a") == [3, 4, 5]
+        assert any("dropped in total" in r.getMessage() for r in caplog.records)
+    finally:
+        pipeline.shutdown()
+
+
+def test_retry_exporter_treats_exception_as_a_failed_window(make_span, caplog):
+    flaky = _FlakyMetricExporter(raise_times=1)
+    exporter = _RetryingWindowExporter(flaky)
+    try:
+        with caplog.at_level(logging.ERROR):
+            result = exporter.export(_window_data(make_span, 1))
+            assert result == MetricExportResult.FAILURE
+            result = exporter.export(_window_data(make_span, 2))
+        assert result == MetricExportResult.SUCCESS
+        assert _values(flaky.exports[1], "count.a") == [1, 2]
+    finally:
+        exporter.shutdown(timeout_millis=1_000)
+
+
+def test_shutdown_resends_pending_windows(make_span):
+    flaky = _FlakyMetricExporter(fail_times=1)
+    exporter = _RetryingWindowExporter(flaky)
+    assert exporter.export(_window_data(make_span, 7)) == MetricExportResult.FAILURE
+    exporter.shutdown(timeout_millis=1_000)
+    exporter.shutdown(timeout_millis=1_000)
+    assert len(flaky.exports) == 2
+    assert _values(flaky.exports[1], "count.a") == [7]
+    assert flaky.shutdown_count == 1

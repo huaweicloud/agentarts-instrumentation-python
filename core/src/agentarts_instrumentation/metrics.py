@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from opentelemetry.metrics import Meter, Observation
@@ -22,6 +23,7 @@ from opentelemetry.sdk.metrics.export import (
     Gauge,
     Metric,
     MetricExporter,
+    MetricExportResult,
     MetricReader,
     MetricsData,
     NumberDataPoint,
@@ -49,6 +51,10 @@ MAX_SERIES_PER_METRIC = 16384
 #: OVERFLOW_VALUE instead of being dropped.
 MAX_VALUES_PER_DIMENSION = 64
 OVERFLOW_VALUE = "other"
+#: Failed windows kept for resend (~3 min outage at 60s windows).
+MAX_PENDING_WINDOWS = 3
+#: Hard cap on points retained across pending windows.
+MAX_PENDING_POINTS = 32768
 
 
 class WindowGaugeMetrics:
@@ -210,6 +216,150 @@ class _ExemplarFreeExporter(MetricExporter):
         self._inner.shutdown(timeout_millis=timeout_millis, **kwargs)
 
 
+def _point_count(metrics_data: MetricsData) -> int:
+    return sum(
+        len(data.data_points)
+        for rm in metrics_data.resource_metrics
+        for sm in rm.scope_metrics
+        for metric in sm.metrics
+        for data in (metric.data,)
+        if hasattr(data, "data_points")
+    )
+
+
+def _merge_metrics_data(batches: list[MetricsData]) -> MetricsData:
+    """Merge window batches; points keep their original timestamps."""
+    # The OTLP encoder keys by resource/scope and would overwrite duplicates.
+    resources: dict[Any, dict] = {}
+    for batch in batches:
+        for rm in batch.resource_metrics:
+            scopes = resources.setdefault((rm.resource, rm.schema_url), {})
+            for sm in rm.scope_metrics:
+                metrics = scopes.setdefault((sm.scope, sm.schema_url), {})
+                for metric in sm.metrics:
+                    key = (metric.name, metric.description, metric.unit, type(metric.data))
+                    points = getattr(metric.data, "data_points", ())
+                    entry = metrics.get(key)
+                    if entry is None:
+                        metrics[key] = [metric, list(points)]
+                    else:
+                        entry[1].extend(points)
+    resource_metrics = []
+    for (resource, rm_schema), scopes in resources.items():
+        scope_metrics = []
+        for (scope, sm_schema), metrics in scopes.items():
+            merged = []
+            for (name, description, unit, _), (metric, points) in metrics.items():
+                data = (
+                    replace(metric.data, data_points=points)
+                    if hasattr(metric.data, "data_points")
+                    else metric.data
+                )
+                merged.append(Metric(name=name, description=description, unit=unit, data=data))
+            scope_metrics.append(ScopeMetrics(scope=scope, metrics=merged, schema_url=sm_schema))
+        resource_metrics.append(
+            ResourceMetrics(resource=resource, scope_metrics=scope_metrics, schema_url=rm_schema)
+        )
+    return MetricsData(resource_metrics=resource_metrics)
+
+
+class _RetryingWindowExporter(MetricExporter):
+    """Retains failed windows and resends them merged with the next export.
+
+    At-least-once: an ambiguous failure (server received but response lost)
+    can duplicate a window on resend.
+    """
+
+    def __init__(
+        self,
+        inner: MetricExporter,
+        max_pending_windows: int = MAX_PENDING_WINDOWS,
+        max_pending_points: int = MAX_PENDING_POINTS,
+    ) -> None:
+        super().__init__()
+        self._inner = inner
+        self._max_windows = max(1, max_pending_windows)
+        self._max_points = max(1, max_pending_points)
+        self._lock = threading.Lock()
+        self._pending: list[MetricsData] = []
+        self._pending_points = 0
+        self._failures = 0
+        self._dropped = 0
+        self._shutdown = False
+
+    def _send(self, payload: MetricsData, timeout_millis: float) -> MetricExportResult:
+        try:
+            return self._inner.export(payload, timeout_millis=timeout_millis)
+        except Exception:  # noqa: BLE001 - a failed export must not escape the reader
+            logger.exception("metrics export raised")
+            return MetricExportResult.FAILURE
+
+    def export(self, metrics_data: MetricsData, timeout_millis: float = 10_000, **kwargs):
+        with self._lock:
+            if self._shutdown:
+                return MetricExportResult.FAILURE
+            had_pending = bool(self._pending)
+            payload = (
+                _merge_metrics_data([*self._pending, metrics_data])
+                if had_pending
+                else metrics_data
+            )
+            result = self._send(payload, timeout_millis)
+            if result is None or result == MetricExportResult.SUCCESS:
+                if had_pending or self._failures:
+                    logger.info(
+                        "metrics export recovered after %s failure(s); resent %s window(s)",
+                        self._failures,
+                        len(self._pending) + 1 if had_pending else 1,
+                    )
+                self._pending = []
+                self._pending_points = 0
+                self._failures = 0
+                return MetricExportResult.SUCCESS
+            self._failures += 1
+            self._pending.append(metrics_data)
+            self._pending_points += _point_count(metrics_data)
+            while self._pending and (
+                len(self._pending) > self._max_windows or self._pending_points > self._max_points
+            ):
+                oldest = self._pending.pop(0)
+                self._pending_points -= _point_count(oldest)
+                self._dropped += 1
+            logger.warning(
+                "metrics export failed (consecutive=%s); retaining %s window(s) / %s point(s); "
+                "%s window(s) dropped in total",
+                self._failures,
+                len(self._pending),
+                self._pending_points,
+                self._dropped,
+            )
+            return result
+
+    def force_flush(self, timeout_millis: float = 10_000) -> bool:
+        return self._inner.force_flush(timeout_millis=timeout_millis)
+
+    def shutdown(self, timeout_millis: float = 30_000, **kwargs) -> None:
+        with self._lock:
+            if self._shutdown:
+                return
+            self._shutdown = True
+            pending = self._pending
+            if pending:
+                payload = _merge_metrics_data(pending) if len(pending) > 1 else pending[0]
+                result = self._send(payload, timeout_millis)
+                if result is None or result == MetricExportResult.SUCCESS:
+                    logger.info("metrics channel shutdown: sent %s pending window(s)", len(pending))
+                else:
+                    logger.warning(
+                        "metrics channel shutdown: dropping %s pending window(s) / %s point(s)",
+                        len(pending),
+                        self._pending_points,
+                    )
+                self._pending = []
+                self._pending_points = 0
+            self._inner.shutdown(timeout_millis=timeout_millis, **kwargs)
+
+
 #: ``(span, attrs) -> [(metric name, window delta, labels)]``.
 MetricDerivation = Callable[
     [ReadableSpan, Mapping[str, Any]], Iterable[tuple[str, float, Mapping[str, Any]]]
@@ -265,7 +415,9 @@ class MetricPipeline:
             raise ValueError(f"metrics attributes miss required label(s): {', '.join(missing)}")
         if reader is None:
             reader = PeriodicExportingMetricReader(
-                _ExemplarFreeExporter(build_otlp_metric_exporter(config)),
+                _RetryingWindowExporter(
+                    _ExemplarFreeExporter(build_otlp_metric_exporter(config))
+                ),
                 export_interval_millis=config.export_interval_ms,
                 export_timeout_millis=config.export_timeout_ms,
             )
@@ -296,6 +448,8 @@ class MetricPipeline:
 
 
 __all__ = [
+    "MAX_PENDING_POINTS",
+    "MAX_PENDING_WINDOWS",
     "MAX_SERIES_PER_METRIC",
     "MAX_VALUES_PER_DIMENSION",
     "OVERFLOW_VALUE",
