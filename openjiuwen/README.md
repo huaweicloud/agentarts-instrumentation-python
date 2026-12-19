@@ -73,12 +73,14 @@ agentarts-instrumentation-inject
 | `agentarts_agentops_aom_access_code` | 指标上报鉴权码（接入信息里的 `aom_access_code`） |
 | `agentarts_agentops_aom_prometheus_id` | Prometheus 实例 ID（接入信息里的 `aom_prom_id`） |
 | `agentarts_project_id` | 华为云项目 ID（指标 header `projectid` 用） |
+| `AGENTARTS_PROJECT_ID` | 指标可选 label `agentarts_project_id`（变量名精确匹配；不设则不带） |
 | `agentarts_agentops_otel_agent_aom_enable` | 显式 `false/0/off` 关闭指标上报 |
-| `agentarts_deploy_env` / `agentarts_namespace` / `agentarts_app_name` | 指标必填 label `env` / `namespace` / `app_name`（缺任一不开指标） |
-| `agentarts_region` / `agentarts_agent_version` / `agentarts_tenant_id` | 指标可选 label `region` / `agent_version` / `tenant_id`（不设则不带） |
 
-> 指标凭证的变量名与 DSH 探针的接入键名一致；凭证四项 + 必填 label 三项配齐才启用指标，
+> 指标凭证的变量名与 DSH 探针的接入键名一致；凭证四项配齐才启用指标，
 > 缺一或未配则只上报 trace（stderr 提示缺项）。
+> 指标公共 label：`resource_id`（= `agent_resource_id`）、`resource_type`（= `resource_type`，缺省 `agent`）、
+> `probe_version`（探针版本）为常量，`agentarts_project_id` 取自 `AGENTARTS_PROJECT_ID`（可选）；
+> `user_id`、`conversation_id` 取自 span。
 
 ## 指标上报
 

@@ -185,49 +185,55 @@ ERROR"；实测（trace c2acd7**[已脱敏]**：web_search 失败 → fetch_webp
 ### 4.3.10 指标派生（指标通道；design.md §4.7）
 
 输入是**投影后的克隆**（平台语义已齐备）；7 个指标全部是窗口 Gauge，值只含本采集周期
-（默认 60 秒）。指标名在 AOM 原样存储（空 unit，见 design.md §4.7）。
+（默认 60 秒）。指标名在 AOM 原样存储（空 unit，见 design.md §4.7）。口径按《GenAI Agent
+指标与告警统计设计》（2026-12-17 版）。
 
-公共 label（每个数据点都带，来自 `MetricsConfig.attributes`）：`env`、`namespace`、`app_name`、
-`agent_name` 必填，`region`、`agent_version`、`tenant_id` 可选。
+公共 label（每个数据点都带）：`resource_id`、`resource_type`、`probe_version` 必填，来自
+`MetricsConfig.attributes`；`agentarts_project_id` 可选（探针读环境变量 `AGENTARTS_PROJECT_ID`，
+变量名精确匹配）；`user_id`、`conversation_id` 每 span 读
+（`gen_ai.user.id` / `gen_ai.conversation.id`），取不到写 `other` 并各告警一次。
 
 | 指标 | 窗口值 | 产生自 | 调用 label |
 |---|---|---|---|
-| `genai_call_count` | 调用数 | AGENT / LLM / TOOL span 各 +1 | `gen_ai_operation_type`、`gen_ai_operation_name`、`provider`、`target_name` |
+| `genai_call_count` | 调用数 | AGENT / LLM / TOOL / STEP span 各 +1 | `span_kind`、`model_name`（仅 LLM） |
 | `genai_call_errors_count` | status=ERROR 的调用数 | 同上 | 同上 + `error_type` |
 | `genai_call_duration_seconds_sum` | Σ span 时长（秒） | 同上 | 同 `genai_call_count` |
-| `genai_call_seconds_bucket` | 窗口内累计分桶 | 同上 | 同上 + `le` |
+| `genai_call_duration_seconds_bucket` | 窗口内累计分桶 | 同上 | 同上 + `le` |
 | `genai_time_to_first_token_seconds_sum` | Σ TTFT（秒） | LLM 且有 TTFT 属性 | 同 `genai_call_count` |
 | `genai_time_to_first_token_seconds_bucket` | 窗口内累计分桶 | 同上 | 同上 + `le` |
-| `genai_token_usage_count` | token 数 | LLM | `gen_ai_operation_type`、`provider`、`target_name`、`usage_type`（不带 `gen_ai_operation_name`） |
+| `genai_token_usage_count` | token 数 | LLM | 同 `genai_call_count` + `usage_type` |
 
 span → label：
 
-| `gen_ai.span.kind` | `gen_ai_operation_type` | `gen_ai_operation_name` | `provider` | `target_name` |
-|---|---|---|---|---|
-| AGENT | `agent` | `invoke_agent` | 不写 | 不写 |
-| LLM | `llm` | `chat` | `gen_ai.provider.name`（等于 `gen_ai.system` 即宿主回退值时不写） | `gen_ai.model.id` → `gen_ai.response.model` → `gen_ai.request.model` |
-| TOOL | `tool` | `execute_tool` | 不写 | `gen_ai.tool.name` |
-| retrieval / STEP / WORKFLOW / 其他 | 不产出 | | | |
+| `gen_ai.span.kind` | `span_kind` | `model_name` |
+|---|---|---|
+| AGENT | `AGENT` | 不写 |
+| LLM | `LLM` | `gen_ai.model.id` → `gen_ai.response.model` → `gen_ai.request.model`（原样） |
+| TOOL | `TOOL` | 不写（工具名不进指标） |
+| STEP | `STEP` | 不写 |
+| MEMORY | `MEMORY` | 不写（宿主当前无来源） |
+| WORKFLOW / 其他 / 缺失 | 不产出 | |
 
 规则：
 
-- 分桶边界（秒）：`0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92` + `+Inf`；窗口内累计（`le` 语义：一次观测计入所有"边界 ≥ 观测值"的桶），跨窗口由 `sum_over_time` 累加；
-- `error_type`：`error.type`（宿主写的异常类名 / `ToolReportedFailure`）→ 关键字映射（`timeout` / `rate_limit` / `content_blocked` / `invalid_request` / `internal_error` / `tool_error`）→ 映射不到或没有该属性时看 status 描述 → 按类型兜底（tool → `tool_error`、llm → `model_error`、agent → `unknown`）；
+- 分桶边界（秒）：调用耗时 `0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92` + `+Inf`；TTFT `0.001, 0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10` + `+Inf`。窗口内累计（`le` 语义：一次观测计入所有"边界 ≥ 观测值"的桶），跨窗口由 `sum_over_time` 累加；
+- `error_type` 受控 9 值：`timeout` / `rate_limit` / `model_error` / `tool_error` / `memory_error` / `invalid_request` / `content_blocked` / `internal_error` / `unknown`。判定：`error.type`（宿主写的异常类名 / `ToolReportedFailure`）→ 关键字映射 → 映射不到或没有该属性时看 status 描述 → 按 `span_kind` 兜底（LLM → `model_error`、TOOL → `tool_error`、MEMORY → `memory_error`、AGENT / STEP → `unknown`）；
 - `usage_type`：`input` / `output` / `cache_read` / `cache_creation`；值为 0 的不产出；
 - 失败 = 克隆 status 为 ERROR（根状态升级已生效）；token 只从 LLM span 累加——AGENT 根上的聚合值是同一批 token；
-- 被 preset 过滤 / transform 异常回退的 span 不计；每指标 label 组合上限 1024，超出丢弃并告警一次；
+- 被 preset 过滤 / transform 异常回退的 span 不计；
+- 基数控制：每指标、每窗口、每个维度最多 64 个取值，超出的新取值归并 `other`；每指标 label 组合上限 16384，超出丢弃并告警一次；
+- 指标 resource 只带 `service.name`（AOM 显示为 `job`），不带 `service.instance.id`，所以 AOM 里没有 `instance` label（SDK 的 `Resource.create()` 会按进程随机生成它）；
 - 指标从 span 派生：宿主若开采样会少计。
 
-查询模型（PromQL，按 `gen_ai_operation_type` 分组）：
+查询模型（PromQL，按 `span_kind` 分组）：
 
 ```promql
-sum by(env, namespace, app_name, gen_ai_operation_type, provider, target_name)(
-  sum_over_time(genai_call_count{gen_ai_operation_type=~"agent|llm|tool|retrieval"}[5m]))
+sum by(resource_id, resource_type, agentarts_project_id, span_kind)(
+  sum_over_time(genai_call_count{span_kind=~"AGENT|LLM|TOOL|STEP|MEMORY"}[5m]))
 ```
 
 指标名与 label 名集中为 `agentarts_instrumentation.semconv` 常量。平台看板按哪些名字从 AOM 取数
-尚未对接（看板请求里的 `application_tokens_total` / `model_use_times` 在 AOM 里不存在，是 AgentArts
-侧的逻辑名）；对接时只改常量。
+尚未对接；对接时只改常量。
 
 ## 附录 B：外部规范引用
 

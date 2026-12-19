@@ -40,9 +40,15 @@ from .semconv import REQUIRED_METRIC_LABELS
 
 logger = logging.getLogger(__name__)
 
-#: Per-metric cap on distinct dimension sets per window: tool / model names
-#: can be dynamic, and an unbounded set would grow for the process lifetime.
-MAX_SERIES_PER_METRIC = 1024
+#: Per-metric cap on distinct dimension sets per window; the last-resort net
+#: behind the per-dimension value cap below.
+MAX_SERIES_PER_METRIC = 16384
+#: Per-metric, per-window cap on distinct values of one dimension key.
+#: Session and user ids are required labels, so series would otherwise grow
+#: linearly with session count; unseen values beyond the cap fold into
+#: OVERFLOW_VALUE instead of being dropped.
+MAX_VALUES_PER_DIMENSION = 64
+OVERFLOW_VALUE = "other"
 
 
 class WindowGaugeMetrics:
@@ -63,19 +69,40 @@ class WindowGaugeMetrics:
         meter: Meter,
         attributes: Mapping[str, str] | None = None,
         max_series: int = MAX_SERIES_PER_METRIC,
+        max_values: int = MAX_VALUES_PER_DIMENSION,
     ) -> None:
         self._meter = meter
         self._attributes = dict(attributes or {})
         self._max_series = max_series
+        self._max_values = max_values
         self._lock = threading.Lock()
         self._windows: dict[str, dict[tuple, list]] = {}
+        self._values: dict[str, dict[str, set]] = {}
         self._gauges: dict[str, Any] = {}
         self._overflow_warned: set[str] = set()
 
+    def _capped(self, name: str, dimensions: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Dimensions with unseen values beyond the cap folded into OVERFLOW_VALUE."""
+        seen = self._values.setdefault(name, {})
+        capped = None
+        for key, value in dimensions.items():
+            values = seen.setdefault(key, set())
+            if value in values:
+                continue
+            if len(values) < self._max_values:
+                values.add(value)
+                continue
+            if capped is None:
+                capped = dict(dimensions)
+            capped[key] = OVERFLOW_VALUE
+        return dimensions if capped is None else capped
+
     def add(self, name: str, delta: float, dimensions: Mapping[str, Any]) -> None:
         """Count ``delta`` into the current window for one dimension set."""
-        key = tuple(sorted(dimensions.items()))
         with self._lock:
+            if self._max_values:
+                dimensions = self._capped(name, dimensions)
+            key = tuple(sorted(dimensions.items()))
             window = self._windows.setdefault(name, {})
             entry = window.get(key)
             if entry is None:
@@ -104,6 +131,7 @@ class WindowGaugeMetrics:
                     return
                 series = list(window.values())
                 window.clear()
+                self._values.pop(name, None)
             for dims, value in series:
                 yield Observation(value, {**self._attributes, **dims})
 
@@ -243,7 +271,9 @@ class MetricPipeline:
             )
         self._provider = MeterProvider(
             metric_readers=[reader],
-            resource=Resource.create({"service.name": service_name} if service_name else {}),
+            # Not Resource.create(): the SDK's ServiceInstanceIdResourceDetector
+            # adds a random service.instance.id, which AOM shows as `instance`.
+            resource=Resource({"service.name": service_name} if service_name else {}),
         )
         self._derivation = derivation
         self._window = WindowGaugeMetrics(
@@ -267,6 +297,8 @@ class MetricPipeline:
 
 __all__ = [
     "MAX_SERIES_PER_METRIC",
+    "MAX_VALUES_PER_DIMENSION",
+    "OVERFLOW_VALUE",
     "MetricDerivation",
     "MetricPipeline",
     "WindowGaugeMetrics",
