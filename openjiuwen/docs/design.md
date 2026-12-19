@@ -318,6 +318,10 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
   且总点数 ≤ 32768，超出丢最旧窗口并告警；导出成功恢复后清空 pending 并输出恢复日志；关闭时对残留
   pending 做最后一次有界重发。语义为 **at-least-once**：模糊失败（服务端已收、响应丢失）重发可能使
   该窗口重复计数。周期采集失败不会回滚已清零的窗口，pending 是唯一的补偿路径。
+- **flush 与关闭预算**：`TransformingSpanExporter.force_flush` 先 flush trace 缓冲，再调用
+  `MetricPipeline.force_flush`（立即采集并导出当前窗口，异常时告警并返回 False）；
+  `MetricPipeline.shutdown` 在 `MetricsConfig.shutdown_timeout_ms`（默认 10 秒）预算内先以 70% 预算
+  做最终 flush、剩余（至少 30%）关闭 reader / exporter，最后一窗只导出一次。
 - **独立通道**：`MetricsConfig`（endpoint / protocol / headers / attributes /
   `export_interval_ms` / `export_timeout_ms`）经 `ExporterConfig.metrics` 传入；trace 走
   APM、指标走 AOM，端点、token、header 都不同。`metrics=None` 时 trace 链路行为完全不变。
