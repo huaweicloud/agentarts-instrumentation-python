@@ -305,7 +305,7 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
   "快照 + 清零"，本周期无事件则不产出（实测 SDK 不会重发上一周期的值）。窗口 / 上报周期 =
   `MetricsConfig.export_interval_ms`，默认 60 秒。每指标、每窗口、每个维度最多 64 个取值，
   超出的新取值归并 `other`（`conversation_id` / `user_id` 必填后的基数闸门）；每指标 label
-  组合上限 16384，超出丢弃并告警一次。
+  组合上限 4096（7 个指标打满 ≤ 32768，与 pending 点数上限对齐），超出丢弃并告警一次。
 - **私有 MeterProvider**（不调用 `metrics.set_meter_provider()`）+ `PeriodicExportingMetricReader`
   + 官方 OTLP metric exporter → AOM。采集器的 `shutdown()` 会做最后一次采集 + 导出（实测），
   所以最后一个窗口不丢。官方 exporter 外包一层去掉 exemplar 的薄包装：otel 1.28 的官方 encoder

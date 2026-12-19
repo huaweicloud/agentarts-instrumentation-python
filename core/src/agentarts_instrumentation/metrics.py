@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 #: Per-metric cap on distinct dimension sets per window; the last-resort net
 #: behind the per-dimension value cap below.
-MAX_SERIES_PER_METRIC = 16384
+MAX_SERIES_PER_METRIC = 4096
 #: Per-metric, per-window cap on distinct values of one dimension key.
 #: Session and user ids are required labels, so series would otherwise grow
 #: linearly with session count; unseen values beyond the cap fold into

@@ -88,7 +88,7 @@ def _values(reader, metric: str, key: str) -> dict:
 
 
 def test_default_caps_match_the_contract():
-    assert MAX_SERIES_PER_METRIC == 16384
+    assert MAX_SERIES_PER_METRIC == 4096
     assert MAX_VALUES_PER_DIMENSION == 64
     assert OVERFLOW_VALUE == "other"
 
