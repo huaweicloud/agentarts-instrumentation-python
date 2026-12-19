@@ -36,6 +36,7 @@ from agentarts_instrumentation.projection import DerivationOutcome, drop_attribu
 from agentarts_instrumentation.semconv import (
     K_AGENT_NAME,
     K_CACHE_WRITE,
+    K_CONVERSATION_ID,
     K_ERROR_RECOVERED,
     K_INPUT_MESSAGES,
     K_OPERATION_NAME,
@@ -76,6 +77,11 @@ K_OJ_SPAN_OUTPUT = "openjiuwen.span.output"
 #: ``span.output``; the final answer only lives in that key's JSON
 #: wrapper (extracted during derivation; see ``_extract_langfuse_output``).
 K_LANGFUSE_OUTPUT = "langfuse.observation.output"
+#: jiuwenswarm's own run-root opener (live in 0.2.4.beta5 / 0.2.5): its tracer
+#: scope and the session id key it writes. It stamps neither trace.root nor
+#: record.kind=turn, so the root is recognized by its scope.
+K_LEGACY_ROOT_SCOPE = "jiuwenswarm.agent"
+K_SESSION_ID = "session.id"
 
 LLM_OPERATIONS = frozenset({"chat", "text_completion", "generate_content"})
 
@@ -729,6 +735,17 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+def _is_legacy_root(span: ReadableSpan) -> bool:
+    """Whether the span is the run root opened by jiuwenswarm's own opener.
+
+    That opener stamps neither ``openjiuwen.trace.root`` nor
+    ``record.kind=turn``; the root is recognized by its tracer scope. The
+    name guard keeps a reused scope from mislabeling anything else.
+    """
+    scope = getattr(span.instrumentation_scope, "name", "") or ""
+    return scope == K_LEGACY_ROOT_SCOPE and span.name.startswith("agent.")
+
+
 def _derive_agentarts_kind(name: str, attrs: Mapping[str, Any]) -> str | None:
     """Derive gen_ai.span.kind (design.md §4.3.1; priority
     AGENT>TOOL>STEP>LLM>WORKFLOW).
@@ -737,6 +754,11 @@ def _derive_agentarts_kind(name: str, attrs: Mapping[str, Any]) -> str | None:
     """
     if attrs.get(K_TRACE_ROOT) is True or attrs.get(K_RECORD_KIND) == "turn":
         return "AGENT"
+    if attrs.get(K_RECORD_KIND) == "agent":
+        # rail agent tier (task_iteration / invoke): a container below the run
+        # root, typed so the tree has no untyped node. It must not reach the
+        # AGENT branch, which consumes the root's cross-span aggregates.
+        return "WORKFLOW"
     if (
         K_TOOL_NAME in attrs
         or attrs.get(K_OPERATION_NAME) == "execute_tool"
@@ -895,6 +917,16 @@ def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> No
             extracted = _extract_langfuse_output(attrs.get(K_LANGFUSE_OUTPUT))
             if extracted is not None:
                 wrapped = _wrap_output_messages(extracted)
+        if wrapped is None and kind == "AGENT":
+            # jiuwenswarm's own opener writes the final answer as plain
+            # text into the langfuse mirror (no dict wrapper).
+            raw = attrs.get(K_LANGFUSE_OUTPUT)
+            if (
+                isinstance(raw, str)
+                and raw.strip()
+                and not raw.strip().startswith("{")
+            ):
+                wrapped = _wrap_output_messages(raw)
         if wrapped is None and kind == "AGENT":
             # ask_user interrupt: consume the question recorded from the
             # LLM span's tool_call; host output (paths above) wins.
@@ -1072,8 +1104,17 @@ def derive_agentarts(
     # recovery flag); OK registers recovery; None/UNSET (STEP
     # etc.) register nothing — a turn wrap-up after a tool failure
     # must not be misread as self-healing.
+    # jiuwenswarm's own opener stamps no root marker: decide AGENT here from
+    # the tracer scope (§4.3.1) and keep the root out of the child-failure
+    # registry below.
+    legacy_root = _is_legacy_root(span)
+    if legacy_root:
+        attrs.setdefault(K_SPAN_KIND, "AGENT")
+        session_id = attrs.get(K_SESSION_ID)
+        if session_id and K_CONVERSATION_ID not in attrs:
+            attrs[K_CONVERSATION_ID] = session_id
     span_status = span.status
-    if attrs.get(K_TRACE_ROOT) is not True and span_status is not None:
+    if not legacy_root and attrs.get(K_TRACE_ROOT) is not True and span_status is not None:
         code = span_status.status_code
         if code == StatusCode.ERROR or code == StatusCode.OK:
             _error_aggregator.record(
