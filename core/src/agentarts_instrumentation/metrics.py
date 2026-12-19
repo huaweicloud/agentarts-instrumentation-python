@@ -282,11 +282,19 @@ class _RetryingWindowExporter(MetricExporter):
         self._max_windows = max(1, max_pending_windows)
         self._max_points = max(1, max_pending_points)
         self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
         self._pending: list[MetricsData] = []
         self._pending_points = 0
         self._failures = 0
         self._dropped = 0
         self._shutdown = False
+
+    @staticmethod
+    def _effective_timeout(timeout_millis: float, kwargs: Mapping[str, Any]) -> float:
+        values = [float(timeout_millis)]
+        if kwargs.get("timeout") is not None:
+            values.append(float(kwargs["timeout"]))
+        return max(0.0, min(values))
 
     def _send(self, payload: MetricsData, timeout_millis: float) -> MetricExportResult:
         try:
@@ -296,69 +304,140 @@ class _RetryingWindowExporter(MetricExporter):
             return MetricExportResult.FAILURE
 
     def export(self, metrics_data: MetricsData, timeout_millis: float = 10_000, **kwargs):
-        with self._lock:
-            if self._shutdown:
-                return MetricExportResult.FAILURE
-            had_pending = bool(self._pending)
-            payload = (
-                _merge_metrics_data([*self._pending, metrics_data])
-                if had_pending
-                else metrics_data
-            )
+        with self._send_lock:
+            with self._lock:
+                if self._shutdown:
+                    return MetricExportResult.FAILURE
+                pending = list(self._pending)
+                failures = self._failures
+            payload = _merge_metrics_data([*pending, metrics_data]) if pending else metrics_data
             result = self._send(payload, timeout_millis)
-            if result is None or result == MetricExportResult.SUCCESS:
-                if had_pending or self._failures:
-                    logger.info(
-                        "metrics export recovered after %s failure(s); resent %s window(s)",
-                        self._failures,
-                        len(self._pending) + 1 if had_pending else 1,
-                    )
-                self._pending = []
-                self._pending_points = 0
-                self._failures = 0
-                return MetricExportResult.SUCCESS
-            self._failures += 1
-            self._pending.append(metrics_data)
-            self._pending_points += _point_count(metrics_data)
-            while self._pending and (
-                len(self._pending) > self._max_windows or self._pending_points > self._max_points
-            ):
-                oldest = self._pending.pop(0)
-                self._pending_points -= _point_count(oldest)
-                self._dropped += 1
-            logger.warning(
-                "metrics export failed (consecutive=%s); retaining %s window(s) / %s point(s); "
-                "%s window(s) dropped in total",
-                self._failures,
-                len(self._pending),
-                self._pending_points,
-                self._dropped,
-            )
-            return result
+            with self._lock:
+                if result is None or result == MetricExportResult.SUCCESS:
+                    if pending or failures:
+                        logger.info(
+                            "metrics export recovered after %s failure(s); resent %s window(s)",
+                            failures,
+                            len(pending) + 1 if pending else 1,
+                        )
+                    self._pending = []
+                    self._pending_points = 0
+                    self._failures = 0
+                    return MetricExportResult.SUCCESS
+                if self._shutdown:
+                    return result
+                self._failures += 1
+                self._pending.append(metrics_data)
+                self._pending_points += _point_count(metrics_data)
+                while self._pending and (
+                    len(self._pending) > self._max_windows
+                    or self._pending_points > self._max_points
+                ):
+                    oldest = self._pending.pop(0)
+                    self._pending_points -= _point_count(oldest)
+                    self._dropped += 1
+                logger.warning(
+                    "metrics export failed (consecutive=%s); retaining %s window(s) / %s point(s); "
+                    "%s window(s) dropped in total",
+                    self._failures,
+                    len(self._pending),
+                    self._pending_points,
+                    self._dropped,
+                )
+                return result
 
     def force_flush(self, timeout_millis: float = 10_000) -> bool:
-        return self._inner.force_flush(timeout_millis=timeout_millis)
+        deadline = time.monotonic() + max(timeout_millis, 0) / 1000.0
+        flushed = bool(self._inner.force_flush(timeout_millis=timeout_millis))
+        with self._lock:
+            if self._shutdown or not self._pending:
+                return flushed
+        remaining_ms = max((deadline - time.monotonic()) * 1000, 0.0)
+        if not self._send_lock.acquire(timeout=remaining_ms / 1000.0):
+            logger.warning("metrics force_flush: pending windows not resent within timeout")
+            return False
+        try:
+            remaining_ms = max((deadline - time.monotonic()) * 1000, 0.0)
+            with self._lock:
+                if self._shutdown or not self._pending:
+                    return flushed
+                pending = list(self._pending)
+                points = self._pending_points
+            if remaining_ms <= 0:
+                logger.warning(
+                    "metrics force_flush: no time left to resend %s pending window(s)",
+                    len(pending),
+                )
+                return False
+            payload = _merge_metrics_data(pending) if len(pending) > 1 else pending[0]
+            result = self._send(payload, remaining_ms)
+            if result is None or result == MetricExportResult.SUCCESS:
+                with self._lock:
+                    self._pending = []
+                    self._pending_points = 0
+                    self._failures = 0
+                logger.info("metrics force_flush resent %s pending window(s)", len(pending))
+                return flushed
+            logger.warning(
+                "metrics force_flush failed to resend %s pending window(s) / %s point(s)",
+                len(pending),
+                points,
+            )
+            return False
+        finally:
+            self._send_lock.release()
 
     def shutdown(self, timeout_millis: float = 30_000, **kwargs) -> None:
+        budget = self._effective_timeout(timeout_millis, kwargs)
         with self._lock:
             if self._shutdown:
                 return
             self._shutdown = True
-            pending = self._pending
-            if pending:
-                payload = _merge_metrics_data(pending) if len(pending) > 1 else pending[0]
-                result = self._send(payload, timeout_millis)
-                if result is None or result == MetricExportResult.SUCCESS:
-                    logger.info("metrics channel shutdown: sent %s pending window(s)", len(pending))
-                else:
+        acquired = self._send_lock.acquire(timeout=budget / 1000.0)
+        try:
+            if acquired:
+                with self._lock:
+                    pending = self._pending
+                    points = self._pending_points
+                    self._pending = []
+                    self._pending_points = 0
+                if pending:
+                    if budget <= 0:
+                        logger.warning(
+                            "metrics channel shutdown: no time left; "
+                            "dropping %s pending window(s) / %s point(s)",
+                            len(pending),
+                            points,
+                        )
+                    else:
+                        payload = _merge_metrics_data(pending) if len(pending) > 1 else pending[0]
+                        result = self._send(payload, budget)
+                        if result is None or result == MetricExportResult.SUCCESS:
+                            logger.info(
+                                "metrics channel shutdown: sent %s pending window(s)", len(pending)
+                            )
+                        else:
+                            logger.warning(
+                                "metrics channel shutdown: dropping %s pending window(s) / "
+                                "%s point(s)",
+                                len(pending),
+                                points,
+                            )
+            else:
+                with self._lock:
+                    pending_count = len(self._pending)
+                    points = self._pending_points
+                if pending_count:
                     logger.warning(
-                        "metrics channel shutdown: dropping %s pending window(s) / %s point(s)",
-                        len(pending),
-                        self._pending_points,
+                        "metrics channel shutdown: in-flight export exceeded budget; "
+                        "dropping %s pending window(s) / %s point(s)",
+                        pending_count,
+                        points,
                     )
-                self._pending = []
-                self._pending_points = 0
-            self._inner.shutdown(timeout_millis=timeout_millis, **kwargs)
+        finally:
+            if acquired:
+                self._send_lock.release()
+        self._inner.shutdown(timeout_millis=budget, **kwargs)
 
 
 #: ``(span, attrs) -> [(metric name, window delta, labels)]``.
@@ -459,9 +538,10 @@ class MetricPipeline:
             self._provider.force_flush(timeout_millis=budget * 0.7)
         except Exception as exc:  # noqa: BLE001 - shutdown must stay idempotent
             logger.warning("metric pipeline final flush failed: %s", exc)
-        remaining = max((deadline - time.monotonic()) * 1000, budget * 0.3)
+        remaining = max((deadline - time.monotonic()) * 1000, 0.0)
         try:
-            self._provider.shutdown(timeout_millis=remaining)
+            # SDK refuses timeout <= 0 before reader shutdown; 1ms still runs it.
+            self._provider.shutdown(timeout_millis=max(remaining, 1.0))
         except Exception as exc:  # noqa: BLE001 - shutdown must stay idempotent
             logger.warning("metric pipeline shutdown failed: %s", exc)
 
