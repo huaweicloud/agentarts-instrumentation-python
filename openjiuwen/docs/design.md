@@ -312,6 +312,12 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
   对没有 span 上下文的 exemplar 会抛异常，而窗口 Gauge 的回调线程永远没有 span。resource 直接用
   `Resource({...})` 构造、不走 `Resource.create()`：后者的 `ServiceInstanceIdResourceDetector` 会按进程
   生成 `service.instance.id`，AOM 把它映射成 `instance` label。
+- **失败窗口保留重发**（`_RetryingWindowExporter`）：导出返回 FAILURE 或抛异常时，本窗口数据留在
+  内存 pending 队列；下一周期把 pending 与当前窗口合并为单个 `MetricsData` 再发（各点保留原始时间戳；
+  合并按 resource / scope / metric 去重，避免 OTLP encoder 覆盖同名 resource）。pending 上限 3 个窗口
+  且总点数 ≤ 32768，超出丢最旧窗口并告警；导出成功恢复后清空 pending 并输出恢复日志；关闭时对残留
+  pending 做最后一次有界重发。语义为 **at-least-once**：模糊失败（服务端已收、响应丢失）重发可能使
+  该窗口重复计数。周期采集失败不会回滚已清零的窗口，pending 是唯一的补偿路径。
 - **独立通道**：`MetricsConfig`（endpoint / protocol / headers / attributes /
   `export_interval_ms` / `export_timeout_ms`）经 `ExporterConfig.metrics` 传入；trace 走
   APM、指标走 AOM，端点、token、header 都不同。`metrics=None` 时 trace 链路行为完全不变。
