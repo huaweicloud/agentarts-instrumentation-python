@@ -321,3 +321,24 @@ def test_filtered_span_has_no_metrics(make_span):
 
 def test_preset_registers_the_metric_derivation():
     assert get_metric_derivation("agentarts") is derive_agentarts_metrics
+
+
+def test_missing_public_labels_increment_pipeline_health(make_span):
+    from agentarts_instrumentation import MetricsConfig
+    from agentarts_instrumentation.metrics import MetricPipeline
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+    pipeline = MetricPipeline(
+        MetricsConfig(
+            endpoint="aom-access.example.com",
+            attributes={"resource_id": "a", "resource_type": "agent", "probe_version": "0"},
+        ),
+        "svc",
+        derive_agentarts_metrics,
+        reader=InMemoryMetricReader(),
+    )
+    try:
+        pipeline.observe(make_span(attributes={K_SPAN_KIND: "AGENT"}))
+        assert pipeline.health()["missing_label_fallback"] == 2
+    finally:
+        pipeline.shutdown()

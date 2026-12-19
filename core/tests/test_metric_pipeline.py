@@ -15,6 +15,7 @@ from agentarts_instrumentation.exporter.buffer import BufferedOtlpExporter
 from agentarts_instrumentation.exporter.transform import TransformingSpanExporter
 from agentarts_instrumentation.factory import build_exporter
 from agentarts_instrumentation.metrics import (
+    ChannelHealth,
     MetricPipeline,
     _ExemplarFreeExporter,
     _RetryingWindowExporter,
@@ -569,3 +570,70 @@ def test_shutdown_does_not_add_extra_budget_after_flush_timeout(monkeypatch):
     pipeline.shutdown()
     assert captured["timeout_millis"] <= 5.0
     assert time.monotonic() - started < 0.8
+
+
+def test_pipeline_logs_startup_summary(caplog):
+    with caplog.at_level(logging.INFO):
+        pipeline = MetricPipeline(
+            _metrics_config(), "svc", _derivation, reader=InMemoryMetricReader()
+        )
+    try:
+        text = "\n".join(record.getMessage() for record in caplog.records)
+        assert "metrics channel enabled: endpoint=aom-access.example.com protocol=grpc" in text
+        assert "interval_ms=60000" in text
+        assert "timeout_ms=30000" in text
+        assert "shutdown_timeout_ms=10000" in text
+    finally:
+        pipeline.shutdown()
+
+
+def test_shutdown_logs_health_summary(caplog):
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=InMemoryMetricReader())
+    with caplog.at_level(logging.INFO):
+        pipeline.shutdown()
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("metrics channel shutdown summary:" in message for message in messages)
+
+
+def test_pipeline_health_tracks_export_results_and_pending(monkeypatch, make_span):
+    flaky = _FlakyMetricExporter(fail_times=2)
+    monkeypatch.setattr(
+        "agentarts_instrumentation.metrics.build_otlp_metric_exporter", lambda config: flaky
+    )
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation)
+    pipeline.observe(make_span(attributes={"count.a": 1}))
+    try:
+        assert pipeline.force_flush(timeout_millis=1_000) is True
+        snapshot = pipeline.health()
+        assert snapshot["export_fail"] == 2
+        assert snapshot["pending_windows"] == 1
+        assert snapshot["pending_points"] == 1
+    finally:
+        pipeline.shutdown()
+
+
+def test_retry_exporter_logs_issue_counters(caplog, make_span):
+    health = ChannelHealth()
+    exporter = _RetryingWindowExporter(_FlakyMetricExporter(), health=health)
+    health.inc("series_cap_dropped")
+    try:
+        with caplog.at_level(logging.WARNING):
+            result = exporter.export(_window_data(make_span, 1))
+        assert result == MetricExportResult.SUCCESS
+        assert any("metrics channel loss counters" in r.getMessage() for r in caplog.records)
+        assert health.snapshot()["export_ok"] == 1
+    finally:
+        exporter.shutdown(timeout_millis=1_000)
+
+
+def test_pipeline_counts_observer_errors(make_span):
+    def bad(span, attrs):
+        raise RuntimeError("boom")
+
+    pipeline = MetricPipeline(_metrics_config(), "svc", bad, reader=InMemoryMetricReader())
+    try:
+        with pytest.raises(RuntimeError):
+            pipeline.observe(make_span(attributes={"count.a": 1}))
+        assert pipeline.health()["observer_errors"] == 1
+    finally:
+        pipeline.shutdown()

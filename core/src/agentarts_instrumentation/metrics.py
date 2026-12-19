@@ -15,6 +15,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import Any
 
@@ -57,6 +58,79 @@ MAX_PENDING_WINDOWS = 3
 #: Hard cap on points retained across pending windows.
 MAX_PENDING_POINTS = 32768
 
+_ISSUE_COUNTERS = (
+    "folded_other",
+    "series_cap_dropped",
+    "missing_label_fallback",
+    "observer_errors",
+)
+
+
+class ChannelHealth:
+    """Thread-safe counters for the metric channel."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counts = {
+            "export_ok": 0,
+            "export_fail": 0,
+            "windows_dropped": 0,
+            "folded_other": 0,
+            "series_cap_dropped": 0,
+            "missing_label_fallback": 0,
+            "observer_errors": 0,
+        }
+        self._reported = {name: 0 for name in _ISSUE_COUNTERS}
+        self._last_success = 0.0
+
+    def inc(self, name: str, delta: int = 1) -> None:
+        with self._lock:
+            self._counts[name] = self._counts.get(name, 0) + delta
+
+    def record_export(self, ok: bool) -> None:
+        with self._lock:
+            if ok:
+                self._counts["export_ok"] += 1
+                self._last_success = time.time()
+            else:
+                self._counts["export_fail"] += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            out: dict[str, Any] = dict(self._counts)
+            out["last_success_ts"] = int(self._last_success) if self._last_success else 0
+            return out
+
+    def issue_delta(self) -> dict[str, int]:
+        with self._lock:
+            delta = {
+                name: self._counts[name] - self._reported[name] for name in _ISSUE_COUNTERS
+            }
+            for name in _ISSUE_COUNTERS:
+                self._reported[name] = self._counts[name]
+            return {name: value for name, value in delta.items() if value}
+
+
+_ACTIVE_HEALTH: ContextVar[ChannelHealth | None] = ContextVar(
+    "agentarts_metric_health", default=None
+)
+
+
+def record_metric_issue(kind: str) -> None:
+    """Count a derivation-side issue for the active metric pipeline."""
+    health = _ACTIVE_HEALTH.get()
+    if health is not None:
+        health.inc(kind)
+
+
+def _safe_endpoint(endpoint: str) -> str:
+    """Endpoint for logs; strip userinfo if present."""
+    if "@" not in endpoint:
+        return endpoint
+    scheme, sep, rest = endpoint.partition("://")
+    host = rest.rsplit("@", 1)[1]
+    return f"{scheme}{sep}{host}" if sep else host
+
 
 class WindowGaugeMetrics:
     """In-process window counters exported as ObservableGauges.
@@ -77,11 +151,13 @@ class WindowGaugeMetrics:
         attributes: Mapping[str, str] | None = None,
         max_series: int = MAX_SERIES_PER_METRIC,
         max_values: int = MAX_VALUES_PER_DIMENSION,
+        health: ChannelHealth | None = None,
     ) -> None:
         self._meter = meter
         self._attributes = dict(attributes or {})
         self._max_series = max_series
         self._max_values = max_values
+        self._health = health
         self._lock = threading.Lock()
         self._windows: dict[str, dict[tuple, list]] = {}
         self._values: dict[str, dict[str, set]] = {}
@@ -108,12 +184,17 @@ class WindowGaugeMetrics:
         """Count ``delta`` into the current window for one dimension set."""
         with self._lock:
             if self._max_values:
-                dimensions = self._capped(name, dimensions)
+                capped = self._capped(name, dimensions)
+                if capped is not dimensions and self._health is not None:
+                    self._health.inc("folded_other")
+                dimensions = capped
             key = tuple(sorted(dimensions.items()))
             window = self._windows.setdefault(name, {})
             entry = window.get(key)
             if entry is None:
                 if len(window) >= self._max_series:
+                    if self._health is not None:
+                        self._health.inc("series_cap_dropped")
                     if name not in self._overflow_warned:
                         self._overflow_warned.add(name)
                         logger.warning(
@@ -276,11 +357,13 @@ class _RetryingWindowExporter(MetricExporter):
         inner: MetricExporter,
         max_pending_windows: int = MAX_PENDING_WINDOWS,
         max_pending_points: int = MAX_PENDING_POINTS,
+        health: ChannelHealth | None = None,
     ) -> None:
         super().__init__()
         self._inner = inner
         self._max_windows = max(1, max_pending_windows)
         self._max_points = max(1, max_pending_points)
+        self._health = health
         self._lock = threading.Lock()
         self._send_lock = threading.Lock()
         self._pending: list[MetricsData] = []
@@ -296,12 +379,31 @@ class _RetryingWindowExporter(MetricExporter):
             values.append(float(kwargs["timeout"]))
         return max(0.0, min(values))
 
+    def pending_state(self) -> tuple[int, int]:
+        with self._lock:
+            return len(self._pending), self._pending_points
+
     def _send(self, payload: MetricsData, timeout_millis: float) -> MetricExportResult:
         try:
-            return self._inner.export(payload, timeout_millis=timeout_millis)
+            result = self._inner.export(payload, timeout_millis=timeout_millis)
         except Exception:  # noqa: BLE001 - a failed export must not escape the reader
             logger.exception("metrics export raised")
-            return MetricExportResult.FAILURE
+            result = MetricExportResult.FAILURE
+        if self._health is not None:
+            ok = result is None or result == MetricExportResult.SUCCESS
+            self._health.record_export(ok)
+        return result
+
+    def _log_issue_summary(self) -> None:
+        if self._health is None:
+            return
+        delta = self._health.issue_delta()
+        if not delta:
+            return
+        if delta.get("series_cap_dropped") or delta.get("observer_errors"):
+            logger.warning("metrics channel loss counters: %s", delta)
+        else:
+            logger.info("metrics channel loss counters: %s", delta)
 
     def export(self, metrics_data: MetricsData, timeout_millis: float = 10_000, **kwargs):
         with self._send_lock:
@@ -323,6 +425,7 @@ class _RetryingWindowExporter(MetricExporter):
                     self._pending = []
                     self._pending_points = 0
                     self._failures = 0
+                    self._log_issue_summary()
                     return MetricExportResult.SUCCESS
                 if self._shutdown:
                     return result
@@ -336,6 +439,8 @@ class _RetryingWindowExporter(MetricExporter):
                     oldest = self._pending.pop(0)
                     self._pending_points -= _point_count(oldest)
                     self._dropped += 1
+                    if self._health is not None:
+                        self._health.inc("windows_dropped")
                 logger.warning(
                     "metrics export failed (consecutive=%s); retaining %s window(s) / %s point(s); "
                     "%s window(s) dropped in total",
@@ -344,6 +449,7 @@ class _RetryingWindowExporter(MetricExporter):
                     self._pending_points,
                     self._dropped,
                 )
+                self._log_issue_summary()
                 return result
 
     def force_flush(self, timeout_millis: float = 10_000) -> bool:
@@ -403,6 +509,8 @@ class _RetryingWindowExporter(MetricExporter):
                     self._pending_points = 0
                 if pending:
                     if budget <= 0:
+                        if self._health is not None:
+                            self._health.inc("windows_dropped", len(pending))
                         logger.warning(
                             "metrics channel shutdown: no time left; "
                             "dropping %s pending window(s) / %s point(s)",
@@ -417,6 +525,8 @@ class _RetryingWindowExporter(MetricExporter):
                                 "metrics channel shutdown: sent %s pending window(s)", len(pending)
                             )
                         else:
+                            if self._health is not None:
+                                self._health.inc("windows_dropped", len(pending))
                             logger.warning(
                                 "metrics channel shutdown: dropping %s pending window(s) / "
                                 "%s point(s)",
@@ -427,6 +537,8 @@ class _RetryingWindowExporter(MetricExporter):
                 with self._lock:
                     pending_count = len(self._pending)
                     points = self._pending_points
+                if self._health is not None and pending_count:
+                    self._health.inc("windows_dropped", pending_count)
                 if pending_count:
                     logger.warning(
                         "metrics channel shutdown: in-flight export exceeded budget; "
@@ -493,11 +605,15 @@ class MetricPipeline:
             # The platform filters data without these; failing here beats
             # exporting a channel that silently goes nowhere.
             raise ValueError(f"metrics attributes miss required label(s): {', '.join(missing)}")
+        self._health = ChannelHealth()
+        self._retry_exporter: _RetryingWindowExporter | None = None
         if reader is None:
+            self._retry_exporter = _RetryingWindowExporter(
+                _ExemplarFreeExporter(build_otlp_metric_exporter(config)),
+                health=self._health,
+            )
             reader = PeriodicExportingMetricReader(
-                _RetryingWindowExporter(
-                    _ExemplarFreeExporter(build_otlp_metric_exporter(config))
-                ),
+                self._retry_exporter,
                 export_interval_millis=config.export_interval_ms,
                 export_timeout_millis=config.export_timeout_ms,
             )
@@ -512,13 +628,39 @@ class MetricPipeline:
         self._window = WindowGaugeMetrics(
             self._provider.get_meter("agentarts_instrumentation", __version__),
             config.attributes,
+            health=self._health,
+        )
+        logger.info(
+            "metrics channel enabled: endpoint=%s protocol=%s interval_ms=%s "
+            "timeout_ms=%s shutdown_timeout_ms=%s",
+            _safe_endpoint(config.endpoint),
+            config.protocol,
+            config.export_interval_ms,
+            config.export_timeout_ms,
+            config.shutdown_timeout_ms,
         )
 
     def observe(self, span: ReadableSpan) -> None:
         """Record one projected span (called on the export thread)."""
         attrs = span.attributes or {}
-        for name, delta, dims in self._derivation(span, attrs):
-            self._window.add(name, delta, dims)
+        token = _ACTIVE_HEALTH.set(self._health)
+        try:
+            for name, delta, dims in self._derivation(span, attrs):
+                self._window.add(name, delta, dims)
+        except Exception:
+            self._health.inc("observer_errors")
+            raise
+        finally:
+            _ACTIVE_HEALTH.reset(token)
+
+    def health(self) -> dict[str, Any]:
+        """Snapshot of channel health counters and pending state."""
+        snapshot = self._health.snapshot()
+        if self._retry_exporter is not None:
+            windows, points = self._retry_exporter.pending_state()
+            snapshot["pending_windows"] = windows
+            snapshot["pending_points"] = points
+        return snapshot
 
     def force_flush(self, timeout_millis: float = 10_000) -> bool:
         """Collect and export the current window early."""
@@ -544,9 +686,23 @@ class MetricPipeline:
             self._provider.shutdown(timeout_millis=max(remaining, 1.0))
         except Exception as exc:  # noqa: BLE001 - shutdown must stay idempotent
             logger.warning("metric pipeline shutdown failed: %s", exc)
+        snapshot = self.health()
+        warn = any(
+            snapshot[name]
+            for name in (
+                "export_fail",
+                "windows_dropped",
+                "series_cap_dropped",
+                "observer_errors",
+            )
+        )
+        (logger.warning if warn else logger.info)(
+            "metrics channel shutdown summary: %s", snapshot
+        )
 
 
 __all__ = [
+    "ChannelHealth",
     "MAX_PENDING_POINTS",
     "MAX_PENDING_WINDOWS",
     "MAX_SERIES_PER_METRIC",
@@ -556,5 +712,6 @@ __all__ = [
     "MetricPipeline",
     "WindowGaugeMetrics",
     "get_metric_derivation",
+    "record_metric_issue",
     "register_metric_derivation",
 ]
