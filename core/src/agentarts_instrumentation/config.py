@@ -89,6 +89,7 @@ class MetricsConfig(BaseModel):
             the window length of the window gauges (counts are snapshotted
             and zeroed on every collection).
         export_timeout_ms: Per-export timeout of the official exporter.
+        shutdown_timeout_ms: Budget for the final flush and teardown.
     """
 
     endpoint: str = Field(min_length=1)
@@ -97,6 +98,7 @@ class MetricsConfig(BaseModel):
     attributes: dict[str, str] = Field(default_factory=dict)
     export_interval_ms: int = Field(default=60000, ge=1000)
     export_timeout_ms: int = Field(default=30000, ge=100)
+    shutdown_timeout_ms: int = Field(default=10000, ge=100)
 
 
 class ExporterConfig(BaseModel):

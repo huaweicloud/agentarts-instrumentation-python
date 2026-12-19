@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import logging
+
+from agentarts_instrumentation.exporter.buffer import TraceHealth
 from agentarts_instrumentation.exporter.transform import (
     TransformingSpanExporter,
     clone_readable_span,
@@ -128,3 +131,41 @@ def test_wrapped_exporter_property(make_span):
     exporter = TransformingSpanExporter(inner, lambda span: span)
     assert exporter.exporter is inner
     exporter.shutdown()
+
+
+def test_transform_failures_are_rate_limited_and_counted(make_span, caplog):
+    health = TraceHealth()
+
+    def bad_transform(span):
+        raise ValueError("bad projection")
+
+    exporter = TransformingSpanExporter(FakeExporter(), bad_transform, health=health)
+    with caplog.at_level(logging.WARNING):
+        exporter.export([make_span(f"s{i}") for i in range(5)])
+    warnings = [r for r in caplog.records if "span transform" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "1 failure(s) total" in warnings[0].getMessage()
+    assert health.snapshot()["transform_failed"] == 5
+    exporter.shutdown()
+
+
+class RaisingShutdownExporter(FakeExporter):
+    def shutdown(self):
+        super().shutdown()
+        raise RuntimeError("trace shutdown boom")
+
+
+def test_metric_shutdown_runs_when_trace_shutdown_raises(caplog):
+    inner = RaisingShutdownExporter()
+    calls: list[int] = []
+    exporter = TransformingSpanExporter(
+        inner, lambda span: span, on_shutdown=lambda: calls.append(1)
+    )
+    with caplog.at_level(logging.WARNING):
+        exporter.shutdown()
+    assert inner.shutdown_count == 1
+    assert calls == [1]
+    assert any(
+        "trace exporter shutdown failed" in record.getMessage()
+        for record in caplog.records
+    )

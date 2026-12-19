@@ -16,7 +16,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from agentarts_instrumentation.metrics import OVERFLOW_VALUE
+from agentarts_instrumentation.metrics import OVERFLOW_VALUE, record_metric_issue
 from agentarts_instrumentation.semconv import (
     K_CONVERSATION_ID,
     K_ERROR_TYPE,
@@ -122,6 +122,7 @@ def _public_label(label: str, key: str, attrs: Mapping[str, Any]) -> str:
             logger.warning(
                 "span has no %s: metric label %s falls back to %s", key, label, OVERFLOW_VALUE
             )
+        record_metric_issue("missing_label_fallback")
         return OVERFLOW_VALUE
     return str(value)
 

@@ -13,8 +13,12 @@ seen by the wrapped exporter; other consumers on the processor chain
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .buffer import TraceHealth
 
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter
@@ -79,8 +83,9 @@ class TransformingSpanExporter(SpanExporter):
     ``on_span`` is the metric hook: called once per successfully projected
     clone (filtered and fallback spans are not reported), so the observer
     reads platform semantics that are already complete on the clone.
-    ``on_shutdown`` runs after the wrapped exporter has shut down. Neither
-    may ever disturb the export path.
+    ``on_shutdown`` runs after the wrapped exporter has shut down, and
+    ``on_flush`` runs after the wrapped exporter's force_flush. None may
+    ever disturb the export path.
     """
 
     def __init__(
@@ -89,12 +94,18 @@ class TransformingSpanExporter(SpanExporter):
         transform: SpanTransform,
         on_span: Callable[[ReadableSpan], None] | None = None,
         on_shutdown: Callable[[], None] | None = None,
+        on_flush: Callable[[float], bool] | None = None,
+        health: TraceHealth | None = None,
     ) -> None:
         self._exporter = exporter
         self._transform = transform
         self._on_span = on_span
         self._on_shutdown = on_shutdown
+        self._on_flush = on_flush
+        self._health = health
         self._observer_warned = False
+        self._transform_failures = 0
+        self._transform_warn_ts = 0.0
 
     @property
     def exporter(self) -> SpanExporter:
@@ -109,12 +120,20 @@ class TransformingSpanExporter(SpanExporter):
             try:
                 transformed = self._transform(span)
             except Exception as exc:
-                logger.warning(
-                    "span transform %s failed for span %s - exporting original: %s",
-                    getattr(self._transform, "__name__", type(self._transform).__name__),
-                    getattr(span, "name", "<unknown>"),
-                    exc,
-                )
+                self._transform_failures += 1
+                if self._health is not None:
+                    self._health.inc("transform_failed")
+                now = time.monotonic()
+                if self._transform_failures == 1 or now - self._transform_warn_ts >= 60.0:
+                    self._transform_warn_ts = now
+                    logger.warning(
+                        "span transform %s failed for span %s - exporting original "
+                        "(%s failure(s) total): %s",
+                        getattr(self._transform, "__name__", type(self._transform).__name__),
+                        getattr(span, "name", "<unknown>"),
+                        self._transform_failures,
+                        exc,
+                    )
                 projected.append(span)
                 continue
             if transformed is None:
@@ -132,12 +151,31 @@ class TransformingSpanExporter(SpanExporter):
         return self._exporter.export(projected)
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
-        """Delegates to the wrapped exporter."""
-        return self._exporter.force_flush(timeout_millis=timeout_millis)
+        """Delegates to the wrapped exporter, then flushes the metric observer."""
+        deadline = time.monotonic() + max(timeout_millis, 0) / 1000.0
+        flushed = bool(self._exporter.force_flush(timeout_millis=timeout_millis))
+        if self._on_flush is None:
+            return flushed
+        remaining_ms = (deadline - time.monotonic()) * 1000
+        if remaining_ms <= 0:
+            return False
+        try:
+            metric_flushed = bool(self._on_flush(remaining_ms))
+        except Exception as exc:  # noqa: BLE001 - flush must not raise
+            logger.warning("metric observer flush failed: %s", exc)
+            metric_flushed = False
+        return flushed and metric_flushed
+
+    def health(self) -> dict[str, Any]:
+        getter = getattr(self._exporter, "health", None)
+        return getter() if callable(getter) else {}
 
     def shutdown(self) -> None:
         """Delegates to the wrapped exporter, then to the metric observer."""
-        self._exporter.shutdown()
+        try:
+            self._exporter.shutdown()
+        except Exception as exc:  # noqa: BLE001 - shutdown must still flush metrics
+            logger.warning("trace exporter shutdown failed: %s", exc)
         if self._on_shutdown is not None:
             try:
                 self._on_shutdown()

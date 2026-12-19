@@ -106,3 +106,45 @@ def test_metrics_off_by_switch(value):
 
 def test_metrics_on_with_explicit_switch():
     assert inj._metrics_config(_settings(**{inj.ENV_AOM_ENABLE: "true"}), "agent-1") is not None
+
+
+def test_metrics_missing_names_the_absent_variable():
+    settings = _settings()
+    del settings[inj.ENV_PROJECT_ID]
+    assert inj._metrics_missing(settings) == [inj.ENV_PROJECT_ID]
+    assert inj._metrics_disabled_reason(settings) == f"missing {inj.ENV_PROJECT_ID}"
+
+
+def test_metrics_disabled_reason_reports_the_switch():
+    settings = _settings(**{inj.ENV_AOM_ENABLE: "off"})
+    assert inj._metrics_disabled_reason(settings) == f"disabled by {inj.ENV_AOM_ENABLE}"
+
+
+def test_metrics_enabled_startup_summary_logs_no_secret(capsys):
+    config = inj._metrics_config(_settings(), "agent-1")
+    inj._log_metrics_enabled(config)
+    err = capsys.readouterr().err
+    assert "metrics channel enabled: endpoint=https://aom-access.cn-southwest-2.myhuaweicloud.com" in err
+    assert "protocol=grpc interval_ms=60000 timeout_ms=30000 shutdown_timeout_ms=10000" in err
+    assert "access-code" not in err
+
+
+def test_trace_enabled_startup_summary_logs_config(capsys):
+    from agentarts_instrumentation.config import ExporterConfig, Projection
+
+    config = ExporterConfig(
+        endpoint="https://apm-access.cn-southwest-2.myhuaweicloud.com",
+        protocol="grpc",
+        projection=Projection(
+            preset="none", service_name="AgentArts.agent-1.default"
+        ),
+        queue_size=123,
+        batch_size=7,
+        export_attempts=3,
+    )
+    inj._log_trace_enabled(config)
+    err = capsys.readouterr().err
+    assert "trace channel enabled: endpoint=https://apm-access.cn-southwest-2.myhuaweicloud.com" in err
+    assert "protocol=grpc preset=none service_name=AgentArts.agent-1.default" in err
+    assert "queue_size=123 batch_size=7 export_attempts=3" in err
+    assert "flush_interval_ms=500 export_timeout_ms=5000" in err

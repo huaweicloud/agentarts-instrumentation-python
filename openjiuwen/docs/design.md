@@ -305,13 +305,25 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
   "快照 + 清零"，本周期无事件则不产出（实测 SDK 不会重发上一周期的值）。窗口 / 上报周期 =
   `MetricsConfig.export_interval_ms`，默认 60 秒。每指标、每窗口、每个维度最多 64 个取值，
   超出的新取值归并 `other`（`conversation_id` / `user_id` 必填后的基数闸门）；每指标 label
-  组合上限 16384，超出丢弃并告警一次。
+  组合上限 4096（7 个指标打满 ≤ 32768，与 pending 点数上限对齐），超出丢弃并告警一次。
 - **私有 MeterProvider**（不调用 `metrics.set_meter_provider()`）+ `PeriodicExportingMetricReader`
   + 官方 OTLP metric exporter → AOM。采集器的 `shutdown()` 会做最后一次采集 + 导出（实测），
   所以最后一个窗口不丢。官方 exporter 外包一层去掉 exemplar 的薄包装：otel 1.28 的官方 encoder
   对没有 span 上下文的 exemplar 会抛异常，而窗口 Gauge 的回调线程永远没有 span。resource 直接用
   `Resource({...})` 构造、不走 `Resource.create()`：后者的 `ServiceInstanceIdResourceDetector` 会按进程
   生成 `service.instance.id`，AOM 把它映射成 `instance` label。
+- **失败窗口保留重发**（`_RetryingWindowExporter`）：导出返回 FAILURE 或抛异常时，本窗口数据留在
+  内存 pending 队列；下一周期把 pending 与当前窗口合并为单个 `MetricsData` 再发（各点保留原始时间戳；
+  合并按 resource / scope / metric 去重，避免 OTLP encoder 覆盖同名 resource）。pending 上限 3 个窗口
+  且总点数 ≤ 32768，超出丢最旧窗口并告警；导出成功恢复后清空 pending 并输出恢复日志；关闭时对残留
+  pending 做最后一次有界重发（取 SDK 传入的 `timeout` 与 `timeout_millis` 的较小值，导出期间不持状态锁，
+  超出关闭预算时不等待在途导出）。语义为 **at-least-once**：模糊失败（服务端已收、响应丢失）重发可能使
+  该窗口重复计数。周期采集失败不会回滚已清零的窗口，pending 是唯一的补偿路径；`force_flush` 在当前
+  窗口为空时也会对 pending 做一次有界重发。
+- **flush 与关闭预算**：`TransformingSpanExporter.force_flush` 先 flush trace 缓冲，再把同一截止时间的
+  剩余预算传给 `MetricPipeline.force_flush`（立即采集并导出当前窗口，异常时告警并返回 False）；
+  `MetricPipeline.shutdown` 在 `MetricsConfig.shutdown_timeout_ms`（默认 10 秒）预算内先以不超过 70%
+  预算做最终 flush，再以剩余预算关闭 reader / exporter（不足时最小 1ms，SDK 拒绝 ≤0 超时），最后一窗只导出一次。
 - **独立通道**：`MetricsConfig`（endpoint / protocol / headers / attributes /
   `export_interval_ms` / `export_timeout_ms`）经 `ExporterConfig.metrics` 传入；trace 走
   APM、指标走 AOM，端点、token、header 都不同。`metrics=None` 时 trace 链路行为完全不变。

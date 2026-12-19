@@ -116,15 +116,46 @@ def _default_env_file() -> str:
 
 
 _DISABLED = ("false", "0", "no", "off")
+_METRIC_REQUIRED = (ENV_METRIC_ENDPOINT, ENV_METRIC_TOKEN, ENV_PROJECT_ID, ENV_METRIC_PROM_ID)
+
+
+def _metrics_missing(settings: dict[str, str]) -> list[str]:
+    return [name for name in _METRIC_REQUIRED if not settings.get(name)]
 
 
 def _metrics_configurable(settings: dict[str, str]) -> bool:
     """Whether the metric (AOM) channel is switched on and fully configured."""
     if settings.get(ENV_AOM_ENABLE, "").lower() in _DISABLED:
         return False
-    return all(
-        settings.get(name)
-        for name in (ENV_METRIC_ENDPOINT, ENV_METRIC_TOKEN, ENV_PROJECT_ID, ENV_METRIC_PROM_ID)
+    return not _metrics_missing(settings)
+
+
+def _metrics_disabled_reason(settings: dict[str, str]) -> str:
+    if settings.get(ENV_AOM_ENABLE, "").lower() in _DISABLED:
+        return f"disabled by {ENV_AOM_ENABLE}"
+    return f"missing {', '.join(_metrics_missing(settings))}"
+
+
+def _log_metrics_enabled(config) -> None:
+    print(
+        f"{_TAG} metrics channel enabled: endpoint={config.endpoint} "
+        f"protocol={config.protocol} interval_ms={config.export_interval_ms} "
+        f"timeout_ms={config.export_timeout_ms} "
+        f"shutdown_timeout_ms={config.shutdown_timeout_ms}",
+        file=sys.stderr,
+    )
+
+
+def _log_trace_enabled(config) -> None:
+    projection = config.projection
+    print(
+        f"{_TAG} trace channel enabled: endpoint={config.endpoint} "
+        f"protocol={config.protocol} preset={projection.preset if projection else 'none'} "
+        f"service_name={projection.service_name if projection else ''} "
+        f"queue_size={config.queue_size} batch_size={config.batch_size} "
+        f"export_attempts={config.export_attempts} flush_interval_ms={config.flush_interval_ms} "
+        f"export_timeout_ms={config.export_timeout_ms}",
+        file=sys.stderr,
     )
 
 
@@ -232,12 +263,10 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
 
     # Metric channel: only a hint here (no heavy import at .pth time); the
     # config itself is built when the host initializes observability.
-    if (pick(ENV_METRIC_ENDPOINT) or pick(ENV_METRIC_TOKEN)) and not _metrics_configurable(
-        settings
-    ):
+    metric_vars_set = any(pick(name) for name in _METRIC_REQUIRED) or pick(ENV_AOM_ENABLE)
+    if metric_vars_set and not _metrics_configurable(settings):
         print(
-            f"{_TAG} skip metrics: need {ENV_METRIC_ENDPOINT} / {ENV_METRIC_TOKEN} / "
-            f"{ENV_PROJECT_ID} / {ENV_METRIC_PROM_ID} (or {ENV_AOM_ENABLE} is off)",
+            f"{_TAG} metrics channel disabled: {_metrics_disabled_reason(settings)}",
             file=sys.stderr,
         )
 
@@ -274,22 +303,25 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
                 build_exporter,
             )
 
-            exporter = build_exporter(
-                ExporterConfig(
-                    endpoint=endpoint,
-                    # Measured (2026-11): the apm-access gateway only
-                    # exposes a gRPC channel.
-                    protocol="grpc",
-                    # HTTP/2 metadata requires lowercase header names.
-                    headers={"authentication": token},
-                    projection=Projection(
-                        preset="agentarts",
-                        service_name=f"AgentArts.{agent_id}.default",
-                        attributes=common_attributes,
-                    ),
-                    metrics=_metrics_config(settings, agent_id),
-                )
+            metrics_config = _metrics_config(settings, agent_id)
+            if metrics_config is not None:
+                _log_metrics_enabled(metrics_config)
+            export_config = ExporterConfig(
+                endpoint=endpoint,
+                # Measured (2026-11): the apm-access gateway only
+                # exposes a gRPC channel.
+                protocol="grpc",
+                # HTTP/2 metadata requires lowercase header names.
+                headers={"authentication": token},
+                projection=Projection(
+                    preset="agentarts",
+                    service_name=f"AgentArts.{agent_id}.default",
+                    attributes=common_attributes,
+                ),
+                metrics=metrics_config,
             )
+            _log_trace_enabled(export_config)
+            exporter = build_exporter(export_config)
         return exporter
 
     def _provider_has_exporter(provider, sdk_exporter) -> bool:

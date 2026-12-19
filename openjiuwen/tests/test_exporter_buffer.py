@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 import time
 
 from agentarts_instrumentation.config import ExporterConfig, Projection
 from agentarts_instrumentation.exporter.buffer import (
     BufferedOtlpExporter,
+    TraceHealth,
     _estimate_span_bytes,
 )
 from agentarts_instrumentation.exporter.transform import TransformingSpanExporter
@@ -51,6 +54,20 @@ def _config(**overrides) -> ExporterConfig:
     }
     defaults.update(overrides)
     return ExporterConfig(**defaults)
+
+
+class _BlockingExporter(FakeExporter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def export(self, spans):
+        self.entered.set()
+        self.release.wait(5)
+        self.batches.append(list(spans))
+        self.exported.extend(spans)
+        return SpanExportResult.SUCCESS
 
 
 def test_export_reaches_inner_via_force_flush(make_span):
@@ -280,3 +297,97 @@ def test_batch_count_cap_still_applies(make_span):
     assert exporter.force_flush(timeout_millis=5000) is True
     assert [len(b) for b in inner.batches] == [3, 2]
     exporter.shutdown()
+
+
+def test_build_exporter_logs_trace_startup_summary(caplog):
+    with caplog.at_level(logging.INFO):
+        exporter = build_exporter(
+            _config(queue_size=123, batch_size=7, export_attempts=3)
+        )
+    try:
+        text = "\n".join(record.getMessage() for record in caplog.records)
+        assert "trace channel enabled: endpoint=http://localhost:4318/v1/traces protocol=http" in text
+        assert "preset=none service_name=" in text
+        assert "queue_size=123 batch_size=7 export_attempts=3" in text
+        assert "flush_interval_ms=30000 export_timeout_ms=5000" in text
+    finally:
+        exporter.shutdown()
+
+
+def test_health_counts_queue_drops_and_exports(make_span, monkeypatch):
+    monkeypatch.setattr("agentarts_instrumentation.exporter.buffer.time.sleep", lambda _: None)
+    inner = FakeExporter()
+    health = TraceHealth()
+    exporter = BufferedOtlpExporter(
+        inner,
+        _config(queue_size=1, batch_size=1, flush_interval_ms=50, export_attempts=2),
+        health=health,
+    )
+    exporter.export([make_span("a"), make_span("b")])
+    assert exporter.force_flush(timeout_millis=2000) is True
+    snapshot = exporter.health()
+    assert snapshot["spans_enqueued"] == 2
+    assert snapshot["spans_dropped_queue"] == 1
+    assert snapshot["export_ok"] == 1
+    assert snapshot["spans_exported"] == 1
+    assert snapshot["queue_spans"] == 0
+    exporter.shutdown()
+
+
+def test_health_counts_retries_and_export_drops(make_span, monkeypatch):
+    monkeypatch.setattr("agentarts_instrumentation.exporter.buffer.time.sleep", lambda _: None)
+    inner = FakeExporter()
+    inner.fail_on_export = True
+    health = TraceHealth()
+    exporter = BufferedOtlpExporter(
+        inner,
+        _config(batch_size=1, flush_interval_ms=50, export_attempts=2),
+        health=health,
+    )
+    exporter.export([make_span("a")])
+    assert exporter.force_flush(timeout_millis=2000) is True
+    snapshot = health.snapshot()
+    assert snapshot["retries"] == 1
+    assert snapshot["export_fail"] == 2
+    assert snapshot["spans_dropped_export"] == 1
+    assert snapshot["export_ok"] == 0
+    exporter.shutdown()
+
+
+def test_force_flush_timeout_logs_remaining_queue(make_span, caplog):
+    inner = _BlockingExporter()
+    exporter = BufferedOtlpExporter(
+        inner, _config(batch_size=1, flush_interval_ms=50, export_timeout_ms=100)
+    )
+    exporter.export([make_span("a"), make_span("b")])
+    try:
+        assert inner.entered.wait(2)
+        with caplog.at_level(logging.WARNING):
+            assert exporter.force_flush(timeout_millis=20) is False
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("force_flush timed out with 1 span(s)" in m for m in messages)
+        assert any("trace channel health (force_flush timeout)" in m for m in messages)
+    finally:
+        inner.release.set()
+        exporter.shutdown()
+
+
+def test_shutdown_counts_and_logs_leftover_queue(make_span, caplog):
+    inner = _BlockingExporter()
+    health = TraceHealth()
+    exporter = BufferedOtlpExporter(
+        inner,
+        _config(batch_size=1, flush_interval_ms=50, export_timeout_ms=100),
+        health=health,
+    )
+    exporter.export([make_span("a"), make_span("b")])
+    try:
+        assert inner.entered.wait(2)
+        with caplog.at_level(logging.WARNING):
+            exporter.shutdown()
+        assert health.snapshot()["spans_dropped_queue"] == 1
+        messages = [record.getMessage() for record in caplog.records]
+        assert any("shutdown timed out with 1 span(s)" in m for m in messages)
+        assert any("trace channel health (shutdown)" in m for m in messages)
+    finally:
+        inner.release.set()

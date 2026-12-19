@@ -99,6 +99,7 @@ APM 通道相互独立）。指标、label 与计数口径见
 - [SDK 形态使用指南](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-sdk.md)（显式集成）
 - [探针式安装器使用指南](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/guide-probe.md)（.pth 注入；含机制与宿主兼容性实测）
 - [设计文档](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/design.md)（架构与组件；§4.5 缓冲）
+- [探针 DFX Checklist 与设计参考](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/probe-dfx-checklist.md)
 - [AgentArts 语义映射规范](https://github.com/huaweicloud/agentarts-instrumentation-python/blob/openjiuwen/openjiuwen/docs/agentarts-semantics.md)（§4.3 agentarts 派生与裁剪规则）
 
 ## 开发与测试
