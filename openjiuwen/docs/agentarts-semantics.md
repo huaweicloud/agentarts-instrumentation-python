@@ -221,7 +221,7 @@ span → label：
 - `usage_type`：`input` / `output` / `cache_read` / `cache_creation`；值为 0 的不产出；
 - 失败 = 克隆 status 为 ERROR（根状态升级已生效）；token 只从 LLM span 累加——AGENT 根上的聚合值是同一批 token；
 - 被 preset 过滤 / transform 异常回退的 span 不计；
-- 基数控制：每指标、每窗口、每个维度最多 64 个取值，超出的新取值归并 `other`；每指标 label 组合上限 16384，超出丢弃并告警一次；
+- 基数控制：每指标、每窗口、每个维度最多 64 个取值，超出的新取值归并 `other`；每指标 label 组合上限 4096，超出丢弃并告警一次；
 - 导出可靠性：失败的窗口保留在内存（最多 3 个窗口 / 32768 点，超出丢最旧并告警），下一周期与当前窗口合并重发，语义为 at-least-once（模糊失败可能重复计数该窗口）；
 - 指标 resource 只带 `service.name`（AOM 显示为 `job`），不带 `service.instance.id`，所以 AOM 里没有 `instance` label（SDK 的 `Resource.create()` 会按进程随机生成它）；
 - 指标从 span 派生：宿主若开采样会少计。
