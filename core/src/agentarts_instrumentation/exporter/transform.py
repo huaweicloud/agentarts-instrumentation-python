@@ -15,7 +15,10 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .buffer import TraceHealth
 
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExporter
@@ -92,13 +95,17 @@ class TransformingSpanExporter(SpanExporter):
         on_span: Callable[[ReadableSpan], None] | None = None,
         on_shutdown: Callable[[], None] | None = None,
         on_flush: Callable[[float], bool] | None = None,
+        health: TraceHealth | None = None,
     ) -> None:
         self._exporter = exporter
         self._transform = transform
         self._on_span = on_span
         self._on_shutdown = on_shutdown
         self._on_flush = on_flush
+        self._health = health
         self._observer_warned = False
+        self._transform_failures = 0
+        self._transform_warn_ts = 0.0
 
     @property
     def exporter(self) -> SpanExporter:
@@ -113,12 +120,20 @@ class TransformingSpanExporter(SpanExporter):
             try:
                 transformed = self._transform(span)
             except Exception as exc:
-                logger.warning(
-                    "span transform %s failed for span %s - exporting original: %s",
-                    getattr(self._transform, "__name__", type(self._transform).__name__),
-                    getattr(span, "name", "<unknown>"),
-                    exc,
-                )
+                self._transform_failures += 1
+                if self._health is not None:
+                    self._health.inc("transform_failed")
+                now = time.monotonic()
+                if self._transform_failures == 1 or now - self._transform_warn_ts >= 60.0:
+                    self._transform_warn_ts = now
+                    logger.warning(
+                        "span transform %s failed for span %s - exporting original "
+                        "(%s failure(s) total): %s",
+                        getattr(self._transform, "__name__", type(self._transform).__name__),
+                        getattr(span, "name", "<unknown>"),
+                        self._transform_failures,
+                        exc,
+                    )
                 projected.append(span)
                 continue
             if transformed is None:
@@ -150,6 +165,10 @@ class TransformingSpanExporter(SpanExporter):
             logger.warning("metric observer flush failed: %s", exc)
             metric_flushed = False
         return flushed and metric_flushed
+
+    def health(self) -> dict[str, Any]:
+        getter = getattr(self._exporter, "health", None)
+        return getter() if callable(getter) else {}
 
     def shutdown(self) -> None:
         """Delegates to the wrapped exporter, then to the metric observer."""

@@ -127,3 +127,24 @@ def test_metrics_enabled_startup_summary_logs_no_secret(capsys):
     assert "metrics channel enabled: endpoint=https://aom-access.cn-southwest-2.myhuaweicloud.com" in err
     assert "protocol=grpc interval_ms=60000 timeout_ms=30000 shutdown_timeout_ms=10000" in err
     assert "access-code" not in err
+
+
+def test_trace_enabled_startup_summary_logs_config(capsys):
+    from agentarts_instrumentation.config import ExporterConfig, Projection
+
+    config = ExporterConfig(
+        endpoint="https://apm-access.cn-southwest-2.myhuaweicloud.com",
+        protocol="grpc",
+        projection=Projection(
+            preset="none", service_name="AgentArts.agent-1.default"
+        ),
+        queue_size=123,
+        batch_size=7,
+        export_attempts=3,
+    )
+    inj._log_trace_enabled(config)
+    err = capsys.readouterr().err
+    assert "trace channel enabled: endpoint=https://apm-access.cn-southwest-2.myhuaweicloud.com" in err
+    assert "protocol=grpc preset=none service_name=AgentArts.agent-1.default" in err
+    assert "queue_size=123 batch_size=7 export_attempts=3" in err
+    assert "flush_interval_ms=500 export_timeout_ms=5000" in err

@@ -146,6 +146,19 @@ def _log_metrics_enabled(config) -> None:
     )
 
 
+def _log_trace_enabled(config) -> None:
+    projection = config.projection
+    print(
+        f"{_TAG} trace channel enabled: endpoint={config.endpoint} "
+        f"protocol={config.protocol} preset={projection.preset if projection else 'none'} "
+        f"service_name={projection.service_name if projection else ''} "
+        f"queue_size={config.queue_size} batch_size={config.batch_size} "
+        f"export_attempts={config.export_attempts} flush_interval_ms={config.flush_interval_ms} "
+        f"export_timeout_ms={config.export_timeout_ms}",
+        file=sys.stderr,
+    )
+
+
 def _metrics_config(settings: dict[str, str], agent_id: str):
     """``MetricsConfig`` for the AOM channel, or None when it stays off.
 
@@ -293,22 +306,22 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
             metrics_config = _metrics_config(settings, agent_id)
             if metrics_config is not None:
                 _log_metrics_enabled(metrics_config)
-            exporter = build_exporter(
-                ExporterConfig(
-                    endpoint=endpoint,
-                    # Measured (2026-11): the apm-access gateway only
-                    # exposes a gRPC channel.
-                    protocol="grpc",
-                    # HTTP/2 metadata requires lowercase header names.
-                    headers={"authentication": token},
-                    projection=Projection(
-                        preset="agentarts",
-                        service_name=f"AgentArts.{agent_id}.default",
-                        attributes=common_attributes,
-                    ),
-                    metrics=metrics_config,
-                )
+            export_config = ExporterConfig(
+                endpoint=endpoint,
+                # Measured (2026-11): the apm-access gateway only
+                # exposes a gRPC channel.
+                protocol="grpc",
+                # HTTP/2 metadata requires lowercase header names.
+                headers={"authentication": token},
+                projection=Projection(
+                    preset="agentarts",
+                    service_name=f"AgentArts.{agent_id}.default",
+                    attributes=common_attributes,
+                ),
+                metrics=metrics_config,
             )
+            _log_trace_enabled(export_config)
+            exporter = build_exporter(export_config)
         return exporter
 
     def _provider_has_exporter(provider, sdk_exporter) -> bool:
