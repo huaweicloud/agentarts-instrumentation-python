@@ -13,6 +13,7 @@ seen by the wrapped exporter; other consumers on the processor chain
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -136,15 +137,19 @@ class TransformingSpanExporter(SpanExporter):
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         """Delegates to the wrapped exporter, then flushes the metric observer."""
-        flushed = self._exporter.force_flush(timeout_millis=timeout_millis)
-        if self._on_flush is not None:
-            try:
-                metric_flushed = bool(self._on_flush(timeout_millis))
-            except Exception as exc:  # noqa: BLE001 - flush must not raise
-                logger.warning("metric observer flush failed: %s", exc)
-                metric_flushed = False
-            flushed = bool(flushed) and metric_flushed
-        return flushed
+        deadline = time.monotonic() + max(timeout_millis, 0) / 1000.0
+        flushed = bool(self._exporter.force_flush(timeout_millis=timeout_millis))
+        if self._on_flush is None:
+            return flushed
+        remaining_ms = (deadline - time.monotonic()) * 1000
+        if remaining_ms <= 0:
+            return False
+        try:
+            metric_flushed = bool(self._on_flush(remaining_ms))
+        except Exception as exc:  # noqa: BLE001 - flush must not raise
+            logger.warning("metric observer flush failed: %s", exc)
+            metric_flushed = False
+        return flushed and metric_flushed
 
     def shutdown(self) -> None:
         """Delegates to the wrapped exporter, then to the metric observer."""

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 import pytest
@@ -91,9 +92,11 @@ class _FlakyMetricExporter(_RecordingMetricExporter):
         self.fail_times = fail_times
         self.raise_times = raise_times
         self.shutdown_count = 0
+        self.timeouts: list = []
 
     def export(self, metrics_data, timeout_millis=10_000, **kwargs):
         self.exports.append(metrics_data)
+        self.timeouts.append(timeout_millis)
         if self.raise_times:
             self.raise_times -= 1
             raise RuntimeError("boom")
@@ -440,7 +443,27 @@ def test_force_flush_runs_trace_then_metrics():
 
     exporter = TransformingSpanExporter(_Inner(), transform=lambda span: span, on_flush=metric_flush)
     assert exporter.force_flush(timeout_millis=1234) is True
-    assert order == [("trace", 1234), ("metrics", 1234)]
+    assert order[0] == ("trace", 1234)
+    assert order[1][0] == "metrics"
+    assert 0 < order[1][1] <= 1234
+
+
+def test_force_flush_skips_metrics_when_trace_exhausts_budget():
+    calls: list = []
+
+    class _Slow(SpanExporter):
+        def export(self, spans):
+            return SpanExportResult.SUCCESS
+
+        def force_flush(self, timeout_millis=30000):
+            time.sleep(0.03)
+            return True
+
+    exporter = TransformingSpanExporter(
+        _Slow(), transform=lambda span: span, on_flush=lambda timeout_millis: calls.append(1) or True
+    )
+    assert exporter.force_flush(timeout_millis=5) is False
+    assert calls == []
 
 
 def test_force_flush_metric_failure_is_isolated(caplog):
@@ -463,3 +486,86 @@ def test_force_flush_metric_failure_is_isolated(caplog):
         _Inner(), transform=lambda span: span, on_flush=lambda timeout_millis: True
     )
     assert exporter.force_flush() is False
+
+
+def test_force_flush_retries_pending_when_window_is_empty(make_span):
+    flaky = _FlakyMetricExporter(fail_times=1)
+    reader = PeriodicExportingMetricReader(
+        _RetryingWindowExporter(flaky),
+        export_interval_millis=600_000,
+        export_timeout_millis=5_000,
+    )
+    pipeline = MetricPipeline(_metrics_config(), "svc", _derivation, reader=reader)
+    pipeline.observe(make_span(attributes={"count.a": 5}))
+    try:
+        reader.collect(timeout_millis=5_000)
+        assert _values(flaky.exports[0], "count.a") == [5]
+        assert pipeline.force_flush(timeout_millis=1_000) is True
+        assert len(flaky.exports) == 2
+        assert _values(flaky.exports[1], "count.a") == [5]
+        assert pipeline.force_flush(timeout_millis=1_000) is True
+        assert len(flaky.exports) == 2
+    finally:
+        pipeline.shutdown()
+
+
+def test_shutdown_does_not_wait_for_in_flight_export(make_span):
+    class _BlockingExporter(_RecordingMetricExporter):
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = threading.Event()
+            self.release = threading.Event()
+
+        def export(self, metrics_data, timeout_millis=10_000, **kwargs):
+            self.entered.set()
+            self.release.wait(5)
+            self.exports.append(metrics_data)
+            return MetricExportResult.SUCCESS
+
+    blocking = _BlockingExporter()
+    exporter = _RetryingWindowExporter(blocking)
+    data = _window_data(make_span, 1)
+    worker = threading.Thread(target=lambda: exporter.export(data))
+    worker.start()
+    try:
+        assert blocking.entered.wait(2)
+        started = time.monotonic()
+        exporter.shutdown(timeout_millis=50)
+        assert time.monotonic() - started < 0.5
+    finally:
+        blocking.release.set()
+        worker.join(2)
+
+
+def test_shutdown_pending_resend_uses_sdk_timeout(make_span):
+    flaky = _FlakyMetricExporter(fail_times=1)
+    exporter = _RetryingWindowExporter(flaky)
+    assert exporter.export(_window_data(make_span, 3)) == MetricExportResult.FAILURE
+    exporter.shutdown(timeout=250)
+    assert flaky.timeouts[-1] == 250.0
+    assert flaky.shutdown_count == 1
+
+
+def test_shutdown_does_not_add_extra_budget_after_flush_timeout(monkeypatch):
+    reader = InMemoryMetricReader()
+    pipeline = MetricPipeline(
+        _metrics_config(shutdown_timeout_ms=200), "svc", _derivation, reader=reader
+    )
+
+    def slow_flush(timeout_millis=10_000):
+        time.sleep(0.3)
+        return True
+
+    captured: dict = {}
+    real_shutdown = pipeline._provider.shutdown
+
+    def fake_shutdown(timeout_millis=30_000):
+        captured["timeout_millis"] = timeout_millis
+        return real_shutdown(timeout_millis=50)
+
+    monkeypatch.setattr(pipeline._provider, "force_flush", slow_flush)
+    monkeypatch.setattr(pipeline._provider, "shutdown", fake_shutdown)
+    started = time.monotonic()
+    pipeline.shutdown()
+    assert captured["timeout_millis"] <= 5.0
+    assert time.monotonic() - started < 0.8
