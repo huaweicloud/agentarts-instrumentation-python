@@ -35,6 +35,44 @@ logger = logging.getLogger(__name__)
 
 _FLUSHER_NAME = "agentarts-otel-exporter-flush"
 
+
+class TraceHealth:
+    """Thread-safe counters for the trace channel."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._counts = {
+            "spans_enqueued": 0,
+            "spans_exported": 0,
+            "spans_dropped_queue": 0,
+            "spans_dropped_export": 0,
+            "export_ok": 0,
+            "export_fail": 0,
+            "retries": 0,
+            "transform_failed": 0,
+        }
+        self._last_success = 0.0
+
+    def inc(self, name: str, delta: int = 1) -> None:
+        with self._lock:
+            self._counts[name] = self._counts.get(name, 0) + delta
+
+    def record_export(self, ok: bool, spans: int = 0) -> None:
+        with self._lock:
+            if ok:
+                self._counts["export_ok"] += 1
+                self._counts["spans_exported"] += spans
+                self._last_success = time.time()
+            else:
+                self._counts["export_fail"] += 1
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            out: dict[str, Any] = dict(self._counts)
+            out["last_success_ts"] = int(self._last_success) if self._last_success else 0
+            return out
+
+
 #: Diagnostic switch: when set, appends one line per span entering the
 #: SDK buffer to the given file. Used to tell "host never ended the
 #: span" apart from "export pipeline dropped it" (off by default, zero
@@ -123,8 +161,11 @@ class BufferedOtlpExporter(SpanExporter):
       inner → idempotent.
     """
 
-    def __init__(self, exporter: SpanExporter, config: ExporterConfig) -> None:
+    def __init__(
+        self, exporter: SpanExporter, config: ExporterConfig, health: TraceHealth | None = None
+    ) -> None:
         self._exporter = exporter
+        self._health = health if health is not None else TraceHealth()
         self._maxsize = config.queue_size
         self._maxbytes = config.queue_max_bytes
         self._batch_size = config.batch_size
@@ -162,6 +203,8 @@ class BufferedOtlpExporter(SpanExporter):
                     # would overflow — drop immediately (warn once, then
                     # silent counting; flush/shutdown reports the total).
                     self._dropped += 1
+                    if self._health is not None:
+                        self._health.inc("spans_dropped_queue")
                     if self._dropped == 1:
                         logger.warning(
                             "single span estimated %sB exceeds queue byte cap %sB; dropping",
@@ -176,6 +219,8 @@ class BufferedOtlpExporter(SpanExporter):
                     _, dropped_size = self._queue.popleft()
                     self._queued_bytes -= dropped_size
                     self._dropped += 1
+                    if self._health is not None:
+                        self._health.inc("spans_dropped_queue")
                     if self._dropped == 1:
                         # Warn immediately only on the first drop, then count
                         # silently until flush/shutdown summarizes — avoids a
@@ -187,6 +232,8 @@ class BufferedOtlpExporter(SpanExporter):
                         )
                 self._queue.append((span, size))
                 self._queued_bytes += size
+                if self._health is not None:
+                    self._health.inc("spans_enqueued")
             self._cond.notify_all()
         return SpanExportResult.SUCCESS
 
@@ -199,7 +246,17 @@ class BufferedOtlpExporter(SpanExporter):
                 # batch completes.
                 self._cond.wait(0.05)
             drained = not self._queue and not self._sending
+            remaining = len(self._queue)
+            remaining_bytes = self._queued_bytes
+            sending = self._sending
         if not drained:
+            logger.warning(
+                "force_flush timed out with %s span(s) / %sB still queued (sending=%s)",
+                remaining,
+                remaining_bytes,
+                sending,
+            )
+            self._log_health("force_flush timeout", always=True, warn=True)
             return False
         self._report_drops("force_flush")
         # Official OTLP exporters send immediately and provide no
@@ -220,14 +277,58 @@ class BufferedOtlpExporter(SpanExporter):
             self._closed = True
             self._cond.notify_all()
         self._thread.join(timeout=self._shutdown_timeout)
+        leftover_spans = 0
+        leftover_bytes = 0
+        with self._cond:
+            if self._queue:
+                leftover_spans = len(self._queue)
+                leftover_bytes = self._queued_bytes
+                self._queue.clear()
+                self._queued_bytes = 0
+                self._dropped += leftover_spans
+                if self._health is not None:
+                    self._health.inc("spans_dropped_queue", leftover_spans)
         try:
             self._exporter.shutdown()
         finally:
+            if leftover_spans:
+                logger.warning(
+                    "shutdown timed out with %s span(s) / %sB still queued; dropped",
+                    leftover_spans,
+                    leftover_bytes,
+                )
             self._report_drops("shutdown")
+            self._log_health("shutdown", always=True)
             with self._cond:
                 self._shutdown_done = True
 
     # ---- internals ----
+
+    def health(self) -> dict[str, Any]:
+        snapshot = self._health.snapshot() if self._health is not None else {}
+        with self._cond:
+            snapshot["queue_spans"] = len(self._queue)
+            snapshot["queue_bytes"] = self._queued_bytes
+        return snapshot
+
+    def _log_health(self, context: str, always: bool = False, warn: bool = False) -> None:
+        snapshot = self.health()
+        bad = (
+            snapshot["export_fail"]
+            or snapshot["spans_dropped_queue"]
+            or snapshot["spans_dropped_export"]
+            or snapshot["transform_failed"]
+        )
+        if not always and not bad:
+            return
+        logged = {
+            key: value
+            for key, value in snapshot.items()
+            if not key.startswith("spans_dropped") or value
+        }
+        (logger.warning if bad or warn else logger.info)(
+            "trace channel health (%s): %s", context, logged
+        )
 
     def _report_drops(self, context: str) -> None:
         """Drop summary: new + cumulative since the last report."""
@@ -313,11 +414,22 @@ class BufferedOtlpExporter(SpanExporter):
                 )
                 result = SpanExportResult.FAILURE
             _audit_batch(result, len(batch), attempts, batch_bytes)
-            if result is None or result == SpanExportResult.SUCCESS:
+            ok = result is None or result == SpanExportResult.SUCCESS
+            if self._health is not None:
+                self._health.record_export(ok, len(batch) if ok else 0)
+            if ok:
+                if attempts > 1:
+                    logger.info(
+                        "trace batch export recovered after %s attempt(s) (%s spans)",
+                        attempts,
+                        len(batch),
+                    )
                 return
             if attempts >= self._max_attempts:
                 with self._cond:
                     self._dropped += len(batch)
+                if self._health is not None:
+                    self._health.inc("spans_dropped_export", len(batch))
                 logger.warning(
                     "batch export returned %s %s times in a row (%s spans dropped; "
                     "check endpoint/credentials/network)",
@@ -325,7 +437,10 @@ class BufferedOtlpExporter(SpanExporter):
                     attempts,
                     len(batch),
                 )
+                self._log_health("batch dropped", always=True)
                 return
+            if self._health is not None:
+                self._health.inc("retries")
             logger.warning(
                 "batch export returned %s (%s spans, attempt %s); retrying after backoff",
                 result,
@@ -344,4 +459,4 @@ class BufferedOtlpExporter(SpanExporter):
                 time.sleep(min(2 ** (attempts - 1), 30))
 
 
-__all__ = ["BufferedOtlpExporter"]
+__all__ = ["BufferedOtlpExporter", "TraceHealth"]

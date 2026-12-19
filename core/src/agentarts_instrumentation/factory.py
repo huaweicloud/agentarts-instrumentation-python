@@ -11,14 +11,18 @@ same chain also feeds the metric channel through the projector's hooks.
 
 from __future__ import annotations
 
+import logging
+
 from opentelemetry.sdk.trace.export import SpanExporter
 
 from .config import ExporterConfig, Projection
-from .exporter.buffer import BufferedOtlpExporter
+from .exporter.buffer import BufferedOtlpExporter, TraceHealth
 from .exporter.otlp import build_otlp_exporter
 from .exporter.transform import TransformingSpanExporter
-from .metrics import MetricPipeline, get_metric_derivation
+from .metrics import MetricPipeline, _safe_endpoint, get_metric_derivation
 from .projection import get_derivation, project_span
+
+logger = logging.getLogger(__name__)
 
 
 def build_exporter(config: ExporterConfig) -> SpanExporter:
@@ -40,17 +44,33 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
     pipeline = (
         _build_metrics(config, projection or Projection()) if config.metrics is not None else None
     )
+    effective = projection or Projection()
+    logger.info(
+        "trace channel enabled: endpoint=%s protocol=%s preset=%s service_name=%s "
+        "queue_size=%s batch_size=%s export_attempts=%s flush_interval_ms=%s "
+        "export_timeout_ms=%s",
+        _safe_endpoint(config.endpoint),
+        config.protocol,
+        effective.preset,
+        effective.service_name,
+        config.queue_size,
+        config.batch_size,
+        config.export_attempts,
+        config.flush_interval_ms,
+        config.export_timeout_ms,
+    )
+    health = TraceHealth()
     inner = build_otlp_exporter(config)
-    buffered = BufferedOtlpExporter(inner, config)
+    buffered = BufferedOtlpExporter(inner, config, health=health)
     if not active and pipeline is None:
         return buffered
-    effective = projection or Projection()
     return TransformingSpanExporter(
         buffered,
         transform=lambda span: project_span(span, effective),
         on_span=pipeline.observe if pipeline is not None else None,
         on_shutdown=pipeline.shutdown if pipeline is not None else None,
         on_flush=pipeline.force_flush if pipeline is not None else None,
+        health=health,
     )
 
 
