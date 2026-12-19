@@ -12,6 +12,7 @@ from agentarts_instrumentation.metrics import (
     MAX_SERIES_PER_METRIC,
     MAX_VALUES_PER_DIMENSION,
     OVERFLOW_VALUE,
+    ChannelHealth,
     WindowGaugeMetrics,
 )
 from opentelemetry.sdk.metrics import MeterProvider
@@ -91,6 +92,22 @@ def test_default_caps_match_the_contract():
     assert MAX_SERIES_PER_METRIC == 4096
     assert MAX_VALUES_PER_DIMENSION == 64
     assert OVERFLOW_VALUE == "other"
+
+
+def test_health_counts_folded_values_and_series_cap_drops():
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    health = ChannelHealth()
+    gauges = WindowGaugeMetrics(
+        provider.get_meter("test"), max_series=2, max_values=1, health=health
+    )
+    gauges.add("m", 1, {"k": "a"})
+    gauges.add("m", 1, {"k": "b"})  # folds b into other -> second series
+    gauges.add("m", 1, {"k": "c"})  # folds into existing other series
+    gauges.add("m", 1, {"k": "d", "x": "y"})  # new series over cap -> dropped
+    snapshot = health.snapshot()
+    assert snapshot["folded_other"] == 3
+    assert snapshot["series_cap_dropped"] == 1
 
 
 def test_unseen_dimension_values_beyond_the_cap_fold_into_other():

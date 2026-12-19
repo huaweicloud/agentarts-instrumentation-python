@@ -106,3 +106,24 @@ def test_metrics_off_by_switch(value):
 
 def test_metrics_on_with_explicit_switch():
     assert inj._metrics_config(_settings(**{inj.ENV_AOM_ENABLE: "true"}), "agent-1") is not None
+
+
+def test_metrics_missing_names_the_absent_variable():
+    settings = _settings()
+    del settings[inj.ENV_PROJECT_ID]
+    assert inj._metrics_missing(settings) == [inj.ENV_PROJECT_ID]
+    assert inj._metrics_disabled_reason(settings) == f"missing {inj.ENV_PROJECT_ID}"
+
+
+def test_metrics_disabled_reason_reports_the_switch():
+    settings = _settings(**{inj.ENV_AOM_ENABLE: "off"})
+    assert inj._metrics_disabled_reason(settings) == f"disabled by {inj.ENV_AOM_ENABLE}"
+
+
+def test_metrics_enabled_startup_summary_logs_no_secret(capsys):
+    config = inj._metrics_config(_settings(), "agent-1")
+    inj._log_metrics_enabled(config)
+    err = capsys.readouterr().err
+    assert "metrics channel enabled: endpoint=https://aom-access.cn-southwest-2.myhuaweicloud.com" in err
+    assert "protocol=grpc interval_ms=60000 timeout_ms=30000 shutdown_timeout_ms=10000" in err
+    assert "access-code" not in err
