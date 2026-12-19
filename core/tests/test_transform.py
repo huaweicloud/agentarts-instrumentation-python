@@ -147,3 +147,25 @@ def test_transform_failures_are_rate_limited_and_counted(make_span, caplog):
     assert "1 failure(s) total" in warnings[0].getMessage()
     assert health.snapshot()["transform_failed"] == 5
     exporter.shutdown()
+
+
+class RaisingShutdownExporter(FakeExporter):
+    def shutdown(self):
+        super().shutdown()
+        raise RuntimeError("trace shutdown boom")
+
+
+def test_metric_shutdown_runs_when_trace_shutdown_raises(caplog):
+    inner = RaisingShutdownExporter()
+    calls: list[int] = []
+    exporter = TransformingSpanExporter(
+        inner, lambda span: span, on_shutdown=lambda: calls.append(1)
+    )
+    with caplog.at_level(logging.WARNING):
+        exporter.shutdown()
+    assert inner.shutdown_count == 1
+    assert calls == [1]
+    assert any(
+        "trace exporter shutdown failed" in record.getMessage()
+        for record in caplog.records
+    )

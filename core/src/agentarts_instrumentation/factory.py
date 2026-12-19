@@ -60,8 +60,16 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
         config.export_timeout_ms,
     )
     health = TraceHealth()
-    inner = build_otlp_exporter(config)
-    buffered = BufferedOtlpExporter(inner, config, health=health)
+    try:
+        inner = build_otlp_exporter(config)
+        buffered = BufferedOtlpExporter(inner, config, health=health)
+    except Exception:
+        if pipeline is not None:
+            try:
+                pipeline.shutdown()
+            except Exception as exc:  # noqa: BLE001 - keep the original build error
+                logger.warning("metrics pipeline cleanup failed: %s", exc)
+        raise
     if not active and pipeline is None:
         return buffered
     return TransformingSpanExporter(
