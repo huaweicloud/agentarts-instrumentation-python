@@ -297,61 +297,65 @@ def _formatter_with_trace(formatter):
     if type(formatter._style) is not logging.PercentStyle or not isinstance(formatter._fmt, str):
         return formatter
     defaults = {**(getattr(formatter._style, "_defaults", None) or {}), "otel_trace_id": ""}
-    if "otel_trace_id" in formatter._fmt:
+    if "%(otel_trace_id)" in formatter._fmt:
         return logging.Formatter(formatter._fmt, formatter.datefmt, defaults=defaults)
     return logging.Formatter(
         f"{formatter._fmt} | %(otel_trace_id)s", formatter.datefmt, defaults=defaults
     )
 
 
-def _append_trace_to_log_formatters() -> None:
+def _append_trace_to_log_formatters() -> bool:
     """Add the trace id column to DefaultLogger's own sinks: the formatters
     of loggers already built and (by wrapping ``_get_formatter``) of every
-    logger built later. Handlers the user added are left alone."""
+    logger built later. Handlers the user added are left alone.
+
+    Returns False, having changed nothing, when the host's logging modules
+    cannot be imported or inspected.
+    """
     import logging
 
     try:
         base = "openjiuwen.core.common.logging"
         default_impl = importlib.import_module(f"{base}.default.default_impl")
         log_manager = importlib.import_module(f"{base}.manager").LogManager
+        original = default_impl.DefaultLogger._get_formatter
+        # Compute first, mutate after: a failure here must leave logging untouched.
+        pending = []
+        is_initialized = getattr(log_manager, "is_initialized", None)
+        if callable(is_initialized):
+            initialized = is_initialized()
+        else:
+            initialized = getattr(log_manager, "_initialized", False)
+        queued_output = getattr(default_impl, "QueuedOutput", None)
+        for log in (log_manager.get_all_loggers().values() if initialized else ()):
+            if not isinstance(log, default_impl.DefaultLogger):
+                continue
+            handlers = list(log.logger().handlers)
+            if queued_output is not None and any(isinstance(h, queued_output) for h in handlers):
+                # dev-stable: sinks live behind the queued output; other handlers are the user's.
+                sinks = [
+                    s for h in handlers if isinstance(h, queued_output) for s in h.listener.handlers
+                ]
+            else:
+                # develop: sinks sit on the logger; own them only if they use the configured format.
+                fmt = original(log)._fmt
+                sinks = [
+                    h
+                    for h in handlers
+                    if type(h.formatter) is logging.Formatter and h.formatter._fmt == fmt
+                ]
+            pending.extend((sink, _formatter_with_trace(sink.formatter)) for sink in sinks)
     except Exception as exc:  # noqa: BLE001 - injection failure must not block startup
         print(f"{_TAG} log trace id column not added: {exc}", file=sys.stderr)
-        return
-
-    original = default_impl.DefaultLogger._get_formatter
+        return False
 
     def _get_formatter_with_trace(self):
         return _formatter_with_trace(original(self))
 
     default_impl.DefaultLogger._get_formatter = _get_formatter_with_trace
-
-    is_initialized = getattr(log_manager, "is_initialized", None)
-    if callable(is_initialized):
-        initialized = is_initialized()
-    else:
-        initialized = getattr(log_manager, "_initialized", False)
-    if not initialized:
-        return
-    queued_output = getattr(default_impl, "QueuedOutput", None)
-    for log in log_manager.get_all_loggers().values():
-        if not isinstance(log, default_impl.DefaultLogger):
-            continue
-        handlers = list(log.logger().handlers)
-        if queued_output is not None and any(isinstance(h, queued_output) for h in handlers):
-            # dev-stable: sinks live behind the queued output; other handlers are the user's.
-            sinks = [
-                s for h in handlers if isinstance(h, queued_output) for s in h.listener.handlers
-            ]
-        else:
-            # develop: sinks sit on the logger; own them only if they use the configured format.
-            fmt = original(log)._fmt
-            sinks = [
-                h
-                for h in handlers
-                if type(h.formatter) is logging.Formatter and h.formatter._fmt == fmt
-            ]
-        for sink in sinks:
-            sink.setFormatter(_formatter_with_trace(sink.formatter))
+    for sink, formatter in pending:
+        sink.setFormatter(formatter)
+    return True
 
 
 def _enable_log_trace_lookup(settings: dict[str, str]) -> None:
@@ -359,24 +363,27 @@ def _enable_log_trace_lookup(settings: dict[str, str]) -> None:
     and show it as a trailing column on openjiuwen's own log sinks.
 
     ``agentarts_log_trace_id_enable`` in *settings* turns the column off.
-    Idempotent and best-effort: any failure prints one line and leaves
-    logging as it was (no factory, no column).
+    Idempotent and best-effort: any failure prints one line, leaves logging
+    as it was (no factory, no column) and is retried on the next call.
     """
     global _LOG_TRACE_ENABLED
     if _LOG_TRACE_ENABLED:
         return
-    _LOG_TRACE_ENABLED = True
     if settings.get(ENV_LOG_TRACE_ID_ENABLE, "").lower() in _DISABLED:
+        _LOG_TRACE_ENABLED = True
         print(f"{_TAG} log trace id disabled by {ENV_LOG_TRACE_ID_ENABLE}", file=sys.stderr)
         return
     try:
         span_context = importlib.import_module(_SPAN_CONTEXT_MODULE)
         if not hasattr(span_context, "get_root_span"):
             raise AttributeError(f"{_SPAN_CONTEXT_MODULE}.get_root_span")
-        _append_trace_to_log_formatters()
+        if not _append_trace_to_log_formatters():
+            return
         _install_log_record_factory(span_context)
     except Exception as exc:  # noqa: BLE001 - injection failure must not block startup
         print(f"{_TAG} log trace id not enabled: {exc}", file=sys.stderr)
+        return
+    _LOG_TRACE_ENABLED = True
 
 
 def main() -> bool:  # noqa: C901 - kept structurally identical to the examples version on purpose
@@ -489,9 +496,11 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
 
             def _init_then_enable(config, **kwargs):
                 # Log correlation is independent of span export: enable it
-                # on every path that got through the host's init.
+                # on every path that got through the host's init, unless the
+                # host turned observability off (init_observability is a no-op then).
                 result = orig_init(config, **kwargs)
-                _enable_log_trace_lookup(settings)
+                if getattr(config, "enabled", True):
+                    _enable_log_trace_lookup(settings)
                 return result
 
             # Host native OTLP already targets the AgentArts gateway:

@@ -57,7 +57,7 @@ def span_context(monkeypatch):
     module = types.ModuleType(inj._SPAN_CONTEXT_MODULE)
     module.get_root_span = lambda: _FakeSpan()
     monkeypatch.setitem(sys.modules, inj._SPAN_CONTEXT_MODULE, module)
-    monkeypatch.setattr(inj, "_append_trace_to_log_formatters", lambda: None)
+    monkeypatch.setattr(inj, "_append_trace_to_log_formatters", lambda: True)
     return module
 
 
@@ -125,9 +125,57 @@ def test_quiet_exit_when_span_context_is_unusable(monkeypatch, capsys):
     assert logging.getLogRecordFactory() is original
 
 
+def test_formatter_import_failure_leaves_no_factory(monkeypatch, capsys):
+    module = types.ModuleType(inj._SPAN_CONTEXT_MODULE)
+    module.get_root_span = lambda: _FakeSpan()
+    monkeypatch.setitem(sys.modules, inj._SPAN_CONTEXT_MODULE, module)
+    monkeypatch.setitem(sys.modules, "openjiuwen.core.common.logging.default.default_impl", None)
+    original = logging.getLogRecordFactory()
+
+    inj._enable_log_trace_lookup({})
+
+    assert logging.getLogRecordFactory() is original
+    assert not hasattr(_record(), "otel_trace_id")
+    assert "log trace id column not added" in capsys.readouterr().err
+
+
+def test_failure_while_inspecting_loggers_changes_nothing(monkeypatch, capsys):
+    module = types.ModuleType(inj._SPAN_CONTEXT_MODULE)
+    module.get_root_span = lambda: _FakeSpan()
+    monkeypatch.setitem(sys.modules, inj._SPAN_CONTEXT_MODULE, module)
+
+    class _DefaultLogger:
+        def _get_formatter(self):
+            return logging.Formatter("%(message)s")
+
+    class _LogManager:
+        @classmethod
+        def is_initialized(cls):
+            return True
+
+        @classmethod
+        def get_all_loggers(cls):
+            raise RuntimeError("boom")
+
+    default_impl = types.ModuleType("openjiuwen.core.common.logging.default.default_impl")
+    default_impl.DefaultLogger = _DefaultLogger
+    manager = types.ModuleType("openjiuwen.core.common.logging.manager")
+    manager.LogManager = _LogManager
+    monkeypatch.setitem(sys.modules, default_impl.__name__, default_impl)
+    monkeypatch.setitem(sys.modules, manager.__name__, manager)
+    original_get_formatter = _DefaultLogger._get_formatter
+    original = logging.getLogRecordFactory()
+
+    inj._enable_log_trace_lookup({})
+
+    assert _DefaultLogger._get_formatter is original_get_formatter
+    assert logging.getLogRecordFactory() is original
+    assert "log trace id column not added" in capsys.readouterr().err
+
+
 def test_switch_off_leaves_logging_untouched(span_context, monkeypatch, capsys):
     columns = []
-    monkeypatch.setattr(inj, "_append_trace_to_log_formatters", lambda: columns.append(True))
+    monkeypatch.setattr(inj, "_append_trace_to_log_formatters", lambda: columns.append(True) or True)
     original = logging.getLogRecordFactory()
 
     inj._enable_log_trace_lookup({inj.ENV_LOG_TRACE_ID_ENABLE: "FALSE"})
@@ -163,6 +211,11 @@ def test_formatter_already_mentioning_the_field_still_gets_defaults():
     traced = inj._formatter_with_trace(formatter)
     assert traced._fmt == formatter._fmt
     assert traced.format(_plain_record()) == " msg"
+
+
+def test_literal_field_name_in_the_format_still_gets_the_column():
+    traced = inj._formatter_with_trace(logging.Formatter("otel_trace_id %(message)s"))
+    assert traced._fmt == "otel_trace_id %(message)s | %(otel_trace_id)s"
 
 
 class _SubclassFormatter(logging.Formatter):
@@ -227,3 +280,21 @@ def test_failed_init_does_not_enable_log_trace_id(monkeypatch):
     with pytest.raises(RuntimeError):
         host.init_observability(types.SimpleNamespace())
     assert enabled == []
+
+
+def test_disabled_observability_does_not_enable_log_trace_id(monkeypatch):
+    host, enabled = _patched_host(monkeypatch, lambda config, **kwargs: "inited")
+    off = types.SimpleNamespace(exporter="file", endpoint="", enabled=False)
+    native_off = types.SimpleNamespace(
+        exporter="otlp_grpc",
+        endpoint="apm-access.cn-southwest-2.myhuaweicloud.com:443",
+        enabled=False,
+    )
+
+    assert host.init_observability(off) == "inited"
+    assert host.init_observability(off, tracer_provider_override=TracerProvider()) == "inited"
+    assert host.init_observability(native_off) == "inited"
+    assert enabled == []
+
+    host.init_observability(types.SimpleNamespace(exporter="file", endpoint="", enabled=True))
+    assert enabled == [True]
