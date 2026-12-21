@@ -98,7 +98,9 @@ agentarts_project_id=<project_id>
 | `AGENTARTS_USER_ID` | `agentarts.user.id` |
 | `AGENTARTS_CHANNEL_ID` | `agentarts.channel.id` |
 
-这些键独立于 `gen_ai.*`：小写的 `agentarts_project_id` / `agentarts_user_id` 仍照旧写 `gen_ai.project.id` / `gen_ai.user.id`，两者互不影响（Windows 上环境变量名不区分大小写，两组变量是同一个）。
+这些键独立于 `gen_ai.*`：小写的 `agentarts_project_id` / `agentarts_user_id` 仍照旧写 `gen_ai.project.id` / `gen_ai.user.id`，两者互不影响。**Windows 例外**：系统环境变量名不区分大小写，两组变量在进程环境里是同一个，设置其中一组会同时影响另一组；Linux/macOS 上两组变量独立。
+
+只在探针导出路径生效：SDK 形态（`load_access_settings()`）和宿主原生 OTLP 直连（探针 stand-down）时不带这些属性。
 
 ## 4. 验证生效
 

@@ -54,7 +54,7 @@ AgentArts 维度（环境变量供给，注入每个 span；变量名精确匹�
 | `AGENTARTS_USER_ID` | `agentarts.user.id` |
 | `AGENTARTS_CHANNEL_ID` | `agentarts.channel.id` |
 
-这五个键独立于上表的 `gen_ai.*` 键：与 `gen_ai.project.id` / `gen_ai.user.id` / `gen_ai.agent.version` 互不覆盖、可以并存，也不参与指标 label。
+这五个键独立于上表的 `gen_ai.*` 键：与 `gen_ai.project.id` / `gen_ai.user.id` / `gen_ai.agent.version` 互不覆盖、可以并存，也不参与指标 label。新变量只按精确名匹配，旧变量的大小写折叠查找不会命中新变量的名字（Windows 进程环境除外，两组拼写是同一个系统变量）。只在探针导出路径生效。
 
 ### 4.3.4 直通项（openjiuwen 已产出平台要求的结构）
 
