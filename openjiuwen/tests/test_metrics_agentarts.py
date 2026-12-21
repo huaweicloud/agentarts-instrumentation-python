@@ -349,6 +349,7 @@ def test_legacy_root_is_counted_as_agent(make_span):
         "agent.code.s1",
         attributes={"session.id": "s1"},
         instrumentation_scope=InstrumentationScope("jiuwenswarm.agent"),
+        kind=SpanKind.SERVER,
     )
     clone = project_span(raw, Projection(preset="agentarts"))
     assert clone.attributes[K_SPAN_KIND] == "AGENT"

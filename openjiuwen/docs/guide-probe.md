@@ -248,9 +248,12 @@ pin 到 dev-stable 头提交 `77b90c0b`）。可长期依赖的结论：
 - 生态依赖全部按精确提交 pin：上游仓库几天内就会移动/重构，dev 分支头可以带着与
   早先发布 tag 相同的版本字符串却装着不同模块（版本号 ≠ 内容）。
 - 旧入口根（2026-12-19，代码核对）：jiuwenswarm 0.2.4.beta5 / 0.2.5 的生产路径用
-  jiuwenswarm 自己的 `open_agent_run_span` 建根（scope `jiuwenswarm.agent`），不写
-  `trace.root` / `record.kind=turn`；探针按 scope 把它识别为 AGENT。0.2.3 及更早没有
-  这个入口；dev-stable 0.2.3 与 0.2.8 以后用 SDK 入口。尚未在真实旧入口宿主上验证。
+  jiuwenswarm 自己的 `open_agent_run_span` 建根（scope `jiuwenswarm.agent`、
+  `SpanKind.SERVER`），不写 `trace.root` / `record.kind=turn`；探针按 scope + kind 把它
+  识别为 AGENT。tag 0.2.3.beta1 及更早没有这个函数；dev-stable 0.2.3（pyproject 0.2.3）
+  与 releases/stable/v0.2.6 有函数但生产路径不调用；0.2.8 以后用 SDK 入口。已在测试台按
+  0.2.4.beta5 源码模拟验证（根为 AGENT、token = Σ LLM），平台已确认 rail 层
+  task / invoke 为 WORKFLOW；未在真实 jiuwenswarm 上验证。
 - 依赖树上所有 openjiuwen 引用必须解析到同一个字符串相同的 ref；提交 ref 旁边挂
   一个分支名 ref 会让 pip 抛 ResolutionImpossible——哪怕版本一致（修复：本地 clone
   冲突包，把依赖指向本地副本）。
