@@ -58,8 +58,11 @@ from pathlib import Path
 from agentarts_instrumentation.internal.credentials import (
     DEFAULT_ENDPOINT,
     ENV_AGENT_NAME,
+    ENV_AGENT_VERSION,
     ENV_AOM_ENABLE,
     ENV_APM_ENABLE,
+    ENV_CHANNEL_ID,
+    ENV_DIM_USER_ID,
     ENV_DOMAIN_ID,
     ENV_ENDPOINT,
     ENV_FILE,
@@ -73,6 +76,7 @@ from agentarts_instrumentation.internal.credentials import (
     ENV_RESOURCE_TYPE,
     ENV_TOKEN,
     ENV_USER_ID,
+    ENV_WORKSPACE_ID,
     _load_settings,
     _read_env_file,  # noqa: F401 - re-exported (tests / tooling import it from here)
 )
@@ -87,6 +91,11 @@ from agentarts_instrumentation.internal.inject import (
     remove_pth as _remove_pth_generic,
 )
 from agentarts_instrumentation.semconv import (
+    K_AGENTARTS_AGENT_VERSION,
+    K_AGENTARTS_CHANNEL_ID,
+    K_AGENTARTS_PROJECT_ID,
+    K_AGENTARTS_USER_ID,
+    K_AGENTARTS_WORKSPACE_ID,
     L_PROBE_VERSION,
     L_PROJECT_ID,
     L_RESOURCE_ID,
@@ -130,6 +139,20 @@ def _default_env_file() -> str:
 
 _DISABLED = ("false", "0", "no", "off")
 _METRIC_REQUIRED = (ENV_METRIC_ENDPOINT, ENV_METRIC_TOKEN, ENV_PROJECT_ID, ENV_METRIC_PROM_ID)
+
+#: AgentArts dimensions: (variable, span attribute).
+_DIMENSION_ATTRS = (
+    (ENV_AGENT_VERSION, K_AGENTARTS_AGENT_VERSION),
+    (ENV_LABEL_PROJECT_ID, K_AGENTARTS_PROJECT_ID),
+    (ENV_WORKSPACE_ID, K_AGENTARTS_WORKSPACE_ID),
+    (ENV_DIM_USER_ID, K_AGENTARTS_USER_ID),
+    (ENV_CHANNEL_ID, K_AGENTARTS_CHANNEL_ID),
+)
+
+
+def _dimension_attributes(settings: dict[str, str]) -> dict[str, str]:
+    """Span attributes for the AgentArts dimensions that are set."""
+    return {key: settings[name] for name, key in _DIMENSION_ATTRS if settings.get(name)}
 
 
 def _metrics_missing(settings: dict[str, str]) -> list[str]:
@@ -437,6 +460,7 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
         common_attributes["domain.id"] = domain_id
     if project_id:
         common_attributes["gen_ai.project.id"] = project_id
+    common_attributes.update(_dimension_attributes(settings))
     exporter = None
     attached_providers: set[int] = set()
     remap: list[tuple[object, object]] = []

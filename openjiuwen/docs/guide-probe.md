@@ -88,6 +88,18 @@ agentarts_project_id=<project_id>
 `user_id` / `conversation_id` 取自 span。
 机制见 design.md §4.7，指标与 label 见 agentarts-semantics.md §4.3.10。
 
+**AgentArts 维度（可选）**——沙箱创建时注入的环境变量，存在才写，变量名**精确匹配**（区分大小写），写入每条导出 span：
+
+| 变量 | span 属性 |
+|---|---|
+| `AGENT_VERSION` | `agentarts.agent.version` |
+| `AGENTARTS_PROJECT_ID` | `agentarts.project.id` |
+| `AGENTARTS_WORKSPACE_ID` | `agentarts.workspace.id` |
+| `AGENTARTS_USER_ID` | `agentarts.user.id` |
+| `AGENTARTS_CHANNEL_ID` | `agentarts.channel.id` |
+
+这些键独立于 `gen_ai.*`：小写的 `agentarts_project_id` / `agentarts_user_id` 仍照旧写 `gen_ai.project.id` / `gen_ai.user.id`，两者互不影响（Windows 上环境变量名不区分大小写，两组变量是同一个）。
+
 ## 4. 验证生效
 
 **看宿主日志（stderr）**，重启后应出现三组行：

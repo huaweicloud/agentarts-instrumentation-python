@@ -43,8 +43,21 @@ ENV_AOM_ENABLE = "agentarts_agentops_otel_agent_aom_enable"
 #: variable from the lowercase access one above (the header's projectid), so
 #: it is matched by exact name only.
 ENV_LABEL_PROJECT_ID = "AGENTARTS_PROJECT_ID"
+#: AgentArts dimension variables (set on the agent sandbox; written to spans
+#: under agentarts.* keys). Exact names only: case folding would let the
+#: lowercase access variables above leak into the dimensions.
+ENV_AGENT_VERSION = "AGENT_VERSION"
+ENV_WORKSPACE_ID = "AGENTARTS_WORKSPACE_ID"
+ENV_DIM_USER_ID = "AGENTARTS_USER_ID"
+ENV_CHANNEL_ID = "AGENTARTS_CHANNEL_ID"
 #: Keys resolved by exact name (no case folding).
-_EXACT_KEYS = (ENV_LABEL_PROJECT_ID,)
+_EXACT_KEYS = (
+    ENV_LABEL_PROJECT_ID,
+    ENV_AGENT_VERSION,
+    ENV_WORKSPACE_ID,
+    ENV_DIM_USER_ID,
+    ENV_CHANNEL_ID,
+)
 
 #: Default AgentArts access gateway (cn-southwest-2); AgentArts only
 #: exposes a gRPC channel there (measured 2026-11).
@@ -67,6 +80,10 @@ _SETTINGS_KEYS = (
     ENV_METRIC_PROM_ID,
     ENV_AOM_ENABLE,
     ENV_LABEL_PROJECT_ID,
+    ENV_AGENT_VERSION,
+    ENV_WORKSPACE_ID,
+    ENV_DIM_USER_ID,
+    ENV_CHANNEL_ID,
 )
 
 

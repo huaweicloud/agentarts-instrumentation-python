@@ -59,6 +59,14 @@ K_PROJECT_ID = "gen_ai.project.id"
 K_DOMAIN_ID = "domain.id"
 K_CONVERSATION_ID = "gen_ai.conversation.id"
 
+# ---- AgentArts dimensions (environment-sourced; deliberately independent
+# of the gen_ai.* keys above so the two never mix) ----
+K_AGENTARTS_AGENT_VERSION = "agentarts.agent.version"
+K_AGENTARTS_PROJECT_ID = "agentarts.project.id"
+K_AGENTARTS_WORKSPACE_ID = "agentarts.workspace.id"
+K_AGENTARTS_USER_ID = "agentarts.user.id"
+K_AGENTARTS_CHANNEL_ID = "agentarts.channel.id"
+
 # ---- Span attribute keys read by the metric derivation ----
 K_REQUEST_MODEL = "gen_ai.request.model"
 K_RESPONSE_MODEL = "gen_ai.response.model"
@@ -97,6 +105,11 @@ REQUIRED_METRIC_LABELS = (L_RESOURCE_ID, L_RESOURCE_TYPE, L_PROBE_VERSION)
 
 __all__ = [
     "K_AGENT_NAME",
+    "K_AGENTARTS_AGENT_VERSION",
+    "K_AGENTARTS_CHANNEL_ID",
+    "K_AGENTARTS_PROJECT_ID",
+    "K_AGENTARTS_USER_ID",
+    "K_AGENTARTS_WORKSPACE_ID",
     "K_CACHE_WRITE",
     "K_CONVERSATION_ID",
     "K_DOMAIN_ID",
