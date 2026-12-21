@@ -12,7 +12,7 @@ Framework packs consume these to arm their runtime injection.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 #: AgentArts official access variables (issued by the console access
 #: guide; aligned 2026-11-20). Can be carried by process environment
@@ -43,8 +43,21 @@ ENV_AOM_ENABLE = "agentarts_agentops_otel_agent_aom_enable"
 #: variable from the lowercase access one above (the header's projectid), so
 #: it is matched by exact name only.
 ENV_LABEL_PROJECT_ID = "AGENTARTS_PROJECT_ID"
+#: AgentArts dimension variables (set on the agent sandbox; written to spans
+#: under agentarts.* keys). Exact names only: case folding would let the
+#: lowercase access variables above leak into the dimensions.
+ENV_AGENT_VERSION = "AGENT_VERSION"
+ENV_WORKSPACE_ID = "AGENTARTS_WORKSPACE_ID"
+ENV_DIM_USER_ID = "AGENTARTS_USER_ID"
+ENV_CHANNEL_ID = "AGENTARTS_CHANNEL_ID"
 #: Keys resolved by exact name (no case folding).
-_EXACT_KEYS = (ENV_LABEL_PROJECT_ID,)
+_EXACT_KEYS = (
+    ENV_LABEL_PROJECT_ID,
+    ENV_AGENT_VERSION,
+    ENV_WORKSPACE_ID,
+    ENV_DIM_USER_ID,
+    ENV_CHANNEL_ID,
+)
 
 #: Default AgentArts access gateway (cn-southwest-2); AgentArts only
 #: exposes a gRPC channel there (measured 2026-11).
@@ -67,21 +80,28 @@ _SETTINGS_KEYS = (
     ENV_METRIC_PROM_ID,
     ENV_AOM_ENABLE,
     ENV_LABEL_PROJECT_ID,
+    ENV_AGENT_VERSION,
+    ENV_WORKSPACE_ID,
+    ENV_DIM_USER_ID,
+    ENV_CHANNEL_ID,
 )
 
 
-def _lookup(source: Mapping[str, str], key: str) -> str:
+def _lookup(
+    source: Mapping[str, str], key: str, excluded: Collection[str] = ()
+) -> str:
     """Case-insensitive lookup: exact spelling first, then a folded scan.
 
     Official access variables are lowercase while probe-owned ones are
     uppercase; requiring an exact case per name is a needless trap (and
     Windows already folds, so behavior would differ across platforms).
+    ``excluded`` holds names (exact spelling) the folded scan must skip.
     """
     if key in source:
         return source[key]
     folded = key.casefold()
     for name, value in source.items():
-        if name.casefold() == folded:
+        if name.casefold() == folded and name not in excluded:
             return value
     return ""
 
@@ -133,10 +153,18 @@ def _load_settings(default_env_file: str = "") -> dict[str, str]:
     """
     env_file = _lookup(os.environ, ENV_FILE).strip() or default_env_file
     file_settings = _read_env_file(env_file) if env_file else {}
+    # Windows upper-cases os.environ keys, so the two spellings are one
+    # variable there; every other source can hold them apart. A folded scan
+    # must never answer with an exact key's own spelling, or AGENTARTS_USER_ID
+    # would also resolve the legacy agentarts_user_id.
+    sources = (
+        (os.environ, () if os.name == "nt" else _EXACT_KEYS),
+        (file_settings, _EXACT_KEYS),
+    )
     settings: dict[str, str] = {}
     for key in _SETTINGS_KEYS:
-        for source in (os.environ, file_settings):
-            raw = source.get(key, "") if key in _EXACT_KEYS else _lookup(source, key)
+        for source, excluded in sources:
+            raw = source.get(key, "") if key in _EXACT_KEYS else _lookup(source, key, excluded)
             value = raw.strip()
             if value:
                 settings[key] = value
