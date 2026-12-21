@@ -298,3 +298,20 @@ def test_disabled_observability_does_not_enable_log_trace_id(monkeypatch):
 
     host.init_observability(types.SimpleNamespace(exporter="file", endpoint="", enabled=True))
     assert enabled == [True]
+
+
+def test_switch_is_read_from_process_env_and_env_file(monkeypatch, tmp_path):
+    monkeypatch.setenv(inj.ENV_LOG_TRACE_ID_ENABLE, "false")
+    assert inj._load_settings().get(inj.ENV_LOG_TRACE_ID_ENABLE) == "false"
+
+    # Key names are case-insensitive.
+    monkeypatch.delenv(inj.ENV_LOG_TRACE_ID_ENABLE)
+    monkeypatch.setenv(inj.ENV_LOG_TRACE_ID_ENABLE.upper(), "0")
+    assert inj._load_settings().get(inj.ENV_LOG_TRACE_ID_ENABLE) == "0"
+
+    # An env file works the same way.
+    monkeypatch.delenv(inj.ENV_LOG_TRACE_ID_ENABLE.upper())
+    env_file = tmp_path / "agentarts.env"
+    env_file.write_text(f"{inj.ENV_LOG_TRACE_ID_ENABLE}=off\n", encoding="utf-8")
+    monkeypatch.setenv(inj.ENV_FILE, str(env_file))
+    assert inj._load_settings(default_env_file="").get(inj.ENV_LOG_TRACE_ID_ENABLE) == "off"

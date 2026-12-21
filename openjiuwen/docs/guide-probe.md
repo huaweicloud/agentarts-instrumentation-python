@@ -122,7 +122,8 @@ agentarts_project_id=<project_id>
 - **开关**：`agentarts_log_trace_id_enable` 取 `false` / `0` / `no` / `off` 时只关掉这一列，日志与未装探针时一致，stderr 打一行 `log trace id disabled by agentarts_log_trace_id_enable`；span 与指标照常上报。不设或其它值开启。
 - **空列**：没有存活的根 span（启动 / 收尾阶段、不在会话里）时为空。现有的第 3 列 `trace_id` 是宿主自己的 session id，探针不改它。
 - **多会话并发**：按写日志时的上下文各取各的；上下文里分辨不出是哪个会话、而进程里同时有多个存活 trace 时为空。这是 best-effort 的关联，不是严格的会话审计。
-- **范围**：只改 DefaultLogger 自己的 sink；用户 `add_handler` 加的 handler、jiuwenswarm 自己的日志（`agent_server.log` / `full.log` 等）、loguru backend 不会出现这一列。
+- **范围**：只改 DefaultLogger 自己的 sink。dev-stable 布局下用户 `add_handler` 加的 handler 不受影响；develop 布局（没有 `QueuedOutput`）靠"formatter 是普通 `logging.Formatter` 且格式串等于该 logger 的配置格式"识别自家 sink，用户 handler 恰好满足这个条件时也会被追加一列。jiuwenswarm 自己的日志（`agent_server.log` / `full.log` 等）和 loguru backend 不会出现这一列。
+- **宿主关闭观测时**：`ObservabilityConfig.enabled=False`（此时 `init_observability` 是 no-op）不启用，日志不变。
 - **不生效的宿主**：没有 `openjiuwen.extensions.observability.span_context.get_root_span` 的版本（如 0.1.16 桌面冻结版）——探针只打一行 stderr，日志不变。
 - **与冲突让位无关**：standdown 时这一列照常出现。
 
