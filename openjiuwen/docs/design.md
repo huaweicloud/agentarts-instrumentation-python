@@ -37,7 +37,7 @@ jiuwenswarm（宿主应用）经 pip 依赖 `openjiuwen`（即 agent-core 仓库
 
 **非目标**
 
-- 不做 logs 管道（metrics 通道见 §4.7）；
+- 不做 logs 管道（metrics 通道见 §4.7）：不采集、不导出日志；只在宿主自己的日志行尾追加 OTel trace id 列（见 guide-probe.md §5.1；jiuwenswarm 自己的日志与 0.1.16 桌面冻结版不生效）；
 - 不做通用 OTLP receiver / collector；
 - 不做属性投影之外的语义改写（如 GenAI semconv 演进）；
 - 不修改 agent-core / jiuwenswarm 仓库代码（config.yaml 一等开关留作可选后续）。

@@ -25,6 +25,9 @@ ENV_RESOURCE_TYPE = "resource_type"
 ENV_DOMAIN_ID = "agent_domain_id"
 ENV_PROJECT_ID = "agentarts_project_id"
 ENV_APM_ENABLE = "agentarts_agentops_otel_agent_apm_enable"
+#: Log trace id column switch (probe-owned): only controls whether the OTel
+#: trace id is printed on openjiuwen's log lines; export is unaffected.
+ENV_LOG_TRACE_ID_ENABLE = "agentarts_log_trace_id_enable"
 #: Display-only variables (probe-owned, no official counterpart).
 ENV_AGENT_NAME = "agentarts_agent_name"
 ENV_USER_ID = "agentarts_user_id"
@@ -56,6 +59,7 @@ _SETTINGS_KEYS = (
     ENV_DOMAIN_ID,
     ENV_PROJECT_ID,
     ENV_APM_ENABLE,
+    ENV_LOG_TRACE_ID_ENABLE,
     ENV_AGENT_NAME,
     ENV_USER_ID,
     ENV_METRIC_ENDPOINT,
