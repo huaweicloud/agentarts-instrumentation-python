@@ -27,7 +27,7 @@ from agentarts_instrumentation.semconv import (
     K_USAGE_OUTPUT,
     K_USER_ID,
 )
-from opentelemetry.sdk.trace import ReadableSpan
+from opentelemetry.sdk.trace import InstrumentationScope, ReadableSpan
 from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
 
 OK = Status(StatusCode.OK)
@@ -342,3 +342,27 @@ def test_missing_public_labels_increment_pipeline_health(make_span):
         assert pipeline.health()["missing_label_fallback"] == 2
     finally:
         pipeline.shutdown()
+
+
+def test_legacy_root_is_counted_as_agent(make_span):
+    raw = make_span(
+        "agent.code.s1",
+        attributes={"session.id": "s1"},
+        instrumentation_scope=InstrumentationScope("jiuwenswarm.agent"),
+        kind=SpanKind.SERVER,
+    )
+    clone = project_span(raw, Projection(preset="agentarts"))
+    assert clone.attributes[K_SPAN_KIND] == "AGENT"
+    assert by_metric(clone)["genai_call_count"] == [
+        (1, {"span_kind": "AGENT", "user_id": "other", "conversation_id": "s1"})
+    ]
+
+
+def test_rail_agent_tier_has_no_metrics(make_span):
+    raw = make_span(
+        "agent.main_agent.invoke",
+        attributes={"openjiuwen.trajectory.record.kind": "agent"},
+    )
+    clone = project_span(raw, Projection(preset="agentarts"))
+    assert clone.attributes[K_SPAN_KIND] == "WORKFLOW"
+    assert by_metric(clone) == {}

@@ -16,8 +16,8 @@ from agentarts_instrumentation.openjiuwen.preset import (
     _token_aggregator,
 )
 from agentarts_instrumentation.projection import project_span
-from opentelemetry.sdk.trace import Event
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.sdk.trace import Event, InstrumentationScope
+from opentelemetry.trace import SpanKind, Status, StatusCode
 
 
 @pytest.fixture(autouse=True)
@@ -1708,3 +1708,202 @@ def _replay_with_event(span, event):
     from agentarts_instrumentation.exporter.transform import clone_readable_span
 
     return clone_readable_span(span, span.attributes, list(span.events) + [event])
+
+
+# ---- AgentArts preset: run root opened by jiuwenswarm's own opener ----
+
+LEGACY_SCOPE = InstrumentationScope("jiuwenswarm.agent")
+
+
+def _legacy_root(
+    make_span, name="agent.code.s1", attributes=None, kind=SpanKind.SERVER, **kwargs
+):
+    """The root as jiuwenswarm's own opener builds it: scope
+    jiuwenswarm.agent, SpanKind.SERVER, session id + mode, no root marker
+    attributes."""
+    attrs = {"session.id": "s1", "jiuwenswarm.mode": "code"}
+    attrs.update(attributes or {})
+    return make_span(
+        name, attributes=attrs, instrumentation_scope=LEGACY_SCOPE, kind=kind, **kwargs
+    )
+
+
+def test_agentarts_legacy_root_is_agent(make_span):
+    """No trace.root / record.kind on the span; the scope identifies the root
+    -> AGENT, compressed display name, session id as conversation id."""
+    out = project_span(_legacy_root(make_span), Projection(preset="agentarts"))
+    assert out is not None
+    assert out.attributes["gen_ai.span.kind"] == "AGENT"
+    assert out.name == "invoke_agent openjiuwen"
+    assert out.attributes["gen_ai.conversation.id"] == "s1"
+
+
+def test_agentarts_legacy_root_gets_llm_token_sums(make_span):
+    llm = make_span(
+        "llm.call",
+        attributes={
+            "openjiuwen.trajectory.record.kind": "inference",
+            "gen_ai.usage.input_tokens": 100,
+            "gen_ai.usage.output_tokens": 20,
+        },
+    )
+    assert project_span(llm, Projection(preset="agentarts")) is not None
+    out = project_span(_legacy_root(make_span), Projection(preset="agentarts"))
+    attrs = out.attributes
+    assert attrs["gen_ai.usage.input_tokens"] == 100
+    assert attrs["gen_ai.usage.output_tokens"] == 20
+    assert attrs["gen_ai.usage.total_tokens"] == 120
+
+
+def test_agentarts_legacy_root_plain_text_output(make_span):
+    out = project_span(
+        _legacy_root(make_span, attributes={"langfuse.observation.output": "done"}),
+        Projection(preset="agentarts"),
+    )
+    assert out.attributes["gen_ai.output.messages"] == json.dumps(
+        [{"role": "assistant", "parts": [{"type": "text", "content": "done"}]}],
+        ensure_ascii=False,
+    )
+    assert "langfuse.observation.output" not in out.attributes
+
+
+def test_agentarts_legacy_root_error_status_kept(make_span):
+    out = project_span(
+        _legacy_root(make_span, status=Status(StatusCode.ERROR, "boom")),
+        Projection(preset="agentarts"),
+    )
+    assert out.status.status_code == StatusCode.ERROR
+    assert out.status.description == "boom"
+
+
+def test_agentarts_legacy_root_is_not_a_child_recovery(make_span):
+    """A root ending OK after a failed child is not itself a 'successful
+    business child': the terminal failure still escalates."""
+    child = make_span(
+        "llm.call",
+        attributes={"openjiuwen.trajectory.record.kind": "inference"},
+        status=Status(StatusCode.ERROR, "boom"),
+    )
+    assert project_span(child, Projection(preset="agentarts")) is not None
+    out = project_span(
+        _legacy_root(make_span, status=Status(StatusCode.OK)),
+        Projection(preset="agentarts"),
+    )
+    assert out.status.status_code == StatusCode.ERROR
+    assert out.status.description == "child span failed: llm.call"
+
+
+def test_agentarts_legacy_scope_without_agent_name_is_not_root(make_span):
+    span = make_span(
+        "task_1",
+        attributes={"session.id": "s1"},
+        instrumentation_scope=LEGACY_SCOPE,
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    assert "gen_ai.span.kind" not in out.attributes
+
+
+@pytest.mark.parametrize(
+    "raw", ['{"answer": 1}', '{"output": "inner"}', '{"broken":', '[{"a": 1}]']
+)
+def test_agentarts_legacy_root_json_answer_wrapped_as_text(make_span, raw):
+    """The legacy opener writes plain text: a JSON-looking answer is still
+    the answer, not a 0.1.16 dict wrapper."""
+    out = project_span(
+        _legacy_root(make_span, attributes={"langfuse.observation.output": raw}),
+        Projection(preset="agentarts"),
+    )
+    assert out.attributes["gen_ai.output.messages"] == json.dumps(
+        [{"role": "assistant", "parts": [{"type": "text", "content": raw}]}],
+        ensure_ascii=False,
+    )
+
+
+def test_agentarts_legacy_root_agent_name_and_operation_fallback(make_span):
+    out = project_span(_legacy_root(make_span), Projection(preset="agentarts"))
+    assert out.attributes["gen_ai.agent.name"] == "code"
+    assert out.attributes["gen_ai.operation.name"] == "invoke_agent"
+
+
+def test_agentarts_legacy_root_configured_agent_name_wins(make_span):
+    out = project_span(
+        _legacy_root(make_span),
+        Projection(preset="agentarts", attributes={"gen_ai.agent.name": "cfg-agent"}),
+    )
+    assert out.attributes["gen_ai.agent.name"] == "cfg-agent"
+
+
+def test_agentarts_legacy_scope_internal_invoke_is_workflow(make_span):
+    span = make_span(
+        "agent.main_agent.invoke",
+        attributes={
+            "openjiuwen.trajectory.record.kind": "agent",
+            "gen_ai.operation.name": "invoke_agent",
+        },
+        instrumentation_scope=LEGACY_SCOPE,
+        kind=SpanKind.INTERNAL,
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    assert out.attributes["gen_ai.span.kind"] == "WORKFLOW"
+    assert out.name == "invoke_agent main_agent"
+
+
+def test_agentarts_legacy_scope_internal_react_step_is_step(make_span):
+    span = make_span(
+        "agent.main_agent.react_iteration.1",
+        attributes={"openjiuwen.trajectory.record.kind": "step"},
+        instrumentation_scope=LEGACY_SCOPE,
+        kind=SpanKind.INTERNAL,
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    assert out.attributes["gen_ai.span.kind"] == "STEP"
+
+
+def test_agentarts_legacy_scope_internal_root_name_is_not_root(make_span):
+    span = make_span(
+        "agent.code.s1",
+        attributes={"session.id": "s1"},
+        instrumentation_scope=LEGACY_SCOPE,
+        kind=SpanKind.INTERNAL,
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    assert "gen_ai.span.kind" not in out.attributes
+
+
+# ---- AgentArts preset: rail agent tier (record.kind=agent) ----
+
+
+def test_agentarts_rail_task_iteration_is_workflow(make_span):
+    task_id = 0xEEEE000000000001
+    child = make_span(
+        "agent.main_agent.react_iteration.1",
+        attributes={"openjiuwen.trajectory.record.kind": "step"},
+        parent_span_id=task_id,
+    )
+    assert project_span(child, Projection(preset="agentarts")) is not None
+    task = make_span(
+        "agent.main_agent.task_iteration.1",
+        attributes={
+            "openjiuwen.trajectory.record.kind": "agent",
+            "gen_ai.operation.name": "invoke_agent",
+            "gen_ai.agent.name": "main_agent",
+        },
+        span_id=task_id,
+    )
+    out = project_span(task, Projection(preset="agentarts"))
+    assert out.attributes["gen_ai.span.kind"] == "WORKFLOW"
+    assert out.name == "task 1"
+
+
+def test_agentarts_rail_invoke_is_workflow(make_span):
+    span = make_span(
+        "agent.main_agent.invoke",
+        attributes={
+            "openjiuwen.trajectory.record.kind": "agent",
+            "gen_ai.operation.name": "invoke_agent",
+            "gen_ai.agent.name": "main_agent",
+        },
+    )
+    out = project_span(span, Projection(preset="agentarts"))
+    assert out.attributes["gen_ai.span.kind"] == "WORKFLOW"
+    assert out.name == "invoke_agent main_agent"

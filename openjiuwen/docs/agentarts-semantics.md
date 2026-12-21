@@ -14,12 +14,13 @@
 
 | 平台字段 | 必填 | 派生规则（按优先级） |
 |---|---|---|
-| `gen_ai.span.kind` | 是 | `openjiuwen.trace.root=true` 或 `openjiuwen.trajectory.record.kind=turn` → `AGENT`；`gen_ai.tool.name` 存在或 `gen_ai.operation.name=execute_tool` → `TOOL`；`openjiuwen.trajectory.record.kind=step` 或 span 名匹配 `*.react_iteration.*` → `STEP`；`gen_ai.operation.name ∈ {chat, text_completion, generate_content}` → `LLM`；span 名匹配 `team.*` / `task.*` → `WORKFLOW` |
+| `gen_ai.span.kind` | 是 | 宿主已写该字段时不覆盖；否则按顺序判断，命中即止：① scope 为 `jiuwenswarm.agent` 且 `SpanKind.SERVER` 且 span 名以 `agent.` 开头 → `AGENT`（jiuwenswarm 自己的 run-root opener，不写任何根标记；0.2.4.beta5 / 0.2.5 的生产路径）；② `openjiuwen.trace.root=true` 或 `openjiuwen.trajectory.record.kind=turn` → `AGENT`；③ `openjiuwen.trajectory.record.kind=agent` → `WORKFLOW`（rail 层 task_iteration / invoke）；④ `gen_ai.tool.name` 存在或 `gen_ai.operation.name=execute_tool` → `TOOL`；⑤ `openjiuwen.trajectory.record.kind=step` 或 span 名匹配 `*.react_iteration.*` → `STEP`；⑥ `gen_ai.operation.name ∈ {chat, text_completion, generate_content}` → `LLM`；⑦ span 名匹配 `team.*` / `task.*` → `WORKFLOW`；都不命中则不写 |
 | `gen_ai.usage.total_tokens` | AGENT/LLM 必填 | 按 `input_tokens + output_tokens` 回填；AGENT 根没有 usage 时由 `_TraceTokenAggregator` 跨 span 聚合：先结束的 LLM span 累加 input/output，后结束的 AGENT 根消费总和并回写三个键（宿主已写的值绝不覆盖；实测验证：AGENT tokens = Σ LLM tokens）。两个 cache 键同样聚合（用户需求 2026-11-21）：`gen_ai.usage.cache_read.input_tokens` / `gen_ai.usage.cache_creation.input_tokens`（宿主 semconv 键，只在 LLM span 上写；探针把它们累加到 AGENT = Σ LLM） |
-| `gen_ai.agent.name` | AGENT 必填 | 取 `openjiuwen.agent.mode`；缺失时不写、不猜（可直接经 `Projection.attributes` 供给） |
+| `gen_ai.agent.name` | AGENT 必填 | 取 `openjiuwen.agent.mode`，再取 `jiuwenswarm.mode`（旧入口根）；都没有则不写、不猜（可直接经 `Projection.attributes` 供给） |
 | `gen_ai.react.round` | 否 | `openjiuwen.turn.number` / span 名中 `react_iteration.N` 里的 N |
 | `gen_ai.skill.name` / `gen_ai.skill.id` / `gen_ai.skill.version` | 推荐（skill 被调用时 name 必须上报） | 从 TOOL span 的 `gen_ai.tool.call.arguments` 中的路径特征识别为 Skill 文档读取并派生（§4.3.5）；**不建独立 span**，与平台规范一致 |
 | `gen_ai.output.messages`（ask_user 中断轮兜底） | AGENT 推荐 | run 被 ask_user 工具中断（HITL）→ 根 span 无最终结果、`span.output` / langfuse 镜像均缺失：LLM span `gen_ai.output.messages` 里的 ask_user tool_call（LLM 先结束，先到先记）在投影根时展开为提问文本（`[ask_user] {query}` + 问题列表）；宿主已写 output 绝不覆盖（2026-12-01，实测 trace 627fca） |
+| `gen_ai.output.messages`（旧入口根纯文本） | AGENT 推荐 | jiuwenswarm 自己的 run-root opener 把最终答案以纯文本写进 `langfuse.observation.output`（不带 dict 包装）→ 按纯文本包装成结构化 messages；宿主已写 output 绝不覆盖 |
 
 ### 4.3.2 键名修正（rename；平台命名与 OTel GenAI semconv / 项目键不同；已实现并验证）
 
@@ -40,7 +41,7 @@
 | `gen_ai.resource.type` | 是 | 用户配置（agent / multiagents / workflow） |
 | `domain.id` | 否 | 用户配置（租户隔离） |
 | `gen_ai.user.id` | 推荐 | 用户配置（终端用户身份；或从 `openjiuwen.execution.subject.*` 派生，实现期定） |
-| `gen_ai.conversation.id` | 推荐 | span 已携带（run 根 span）；直通 |
+| `gen_ai.conversation.id` | 推荐 | span 已携带（run 根 span）；直通；旧入口根缺失时取 `session.id` |
 | `resource_version` | 否 | 用户配置 |
 
 ### 4.3.4 直通项（openjiuwen 已产出平台要求的结构）

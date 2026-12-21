@@ -108,6 +108,7 @@ def make_span():
         parent_span_id: int | None = None,
         trace_id: int = _TRACE_ID,
         status: Any = None,
+        instrumentation_scope: Any = None,
     ) -> ReadableSpan:
         parent = None
         if parent_span_id is not None:
@@ -134,7 +135,7 @@ def make_span():
             status=status,
             start_time=1,
             end_time=2,
-            instrumentation_scope=None,
+            instrumentation_scope=instrumentation_scope,
         )
 
     return _make

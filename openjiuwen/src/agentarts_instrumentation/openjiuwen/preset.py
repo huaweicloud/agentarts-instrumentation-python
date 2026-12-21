@@ -36,6 +36,7 @@ from agentarts_instrumentation.projection import DerivationOutcome, drop_attribu
 from agentarts_instrumentation.semconv import (
     K_AGENT_NAME,
     K_CACHE_WRITE,
+    K_CONVERSATION_ID,
     K_ERROR_RECOVERED,
     K_INPUT_MESSAGES,
     K_OPERATION_NAME,
@@ -56,7 +57,7 @@ from agentarts_instrumentation.semconv import (
     K_USAGE_TOTAL,
 )
 from opentelemetry.sdk.trace import Event, ReadableSpan
-from opentelemetry.trace import Status, StatusCode
+from opentelemetry.trace import SpanKind, Status, StatusCode
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,12 @@ K_OJ_SPAN_OUTPUT = "openjiuwen.span.output"
 #: ``span.output``; the final answer only lives in that key's JSON
 #: wrapper (extracted during derivation; see ``_extract_langfuse_output``).
 K_LANGFUSE_OUTPUT = "langfuse.observation.output"
+#: jiuwenswarm's own run-root opener (live in 0.2.4.beta5 / 0.2.5): its tracer
+#: scope and the session id key it writes. It stamps neither trace.root nor
+#: record.kind=turn, so the root is recognized by its scope.
+K_LEGACY_ROOT_SCOPE = "jiuwenswarm.agent"
+K_SESSION_ID = "session.id"
+K_JIUWENSWARM_MODE = "jiuwenswarm.mode"
 
 LLM_OPERATIONS = frozenset({"chat", "text_completion", "generate_content"})
 
@@ -729,6 +736,23 @@ def _as_int(value: Any) -> int | None:
         return None
 
 
+def _is_legacy_root(span: ReadableSpan) -> bool:
+    """Whether the span is the run root opened by jiuwenswarm's own opener.
+
+    That opener stamps neither ``openjiuwen.trace.root`` nor
+    ``record.kind=turn``; the root is recognized by its tracer scope and
+    ``SpanKind.SERVER`` (the opener's kind in every host version checked;
+    rail and LLM spans are not SERVER). The name guard keeps a reused scope
+    from mislabeling anything else.
+    """
+    scope = getattr(span.instrumentation_scope, "name", "") or ""
+    return (
+        scope == K_LEGACY_ROOT_SCOPE
+        and span.kind is SpanKind.SERVER
+        and span.name.startswith("agent.")
+    )
+
+
 def _derive_agentarts_kind(name: str, attrs: Mapping[str, Any]) -> str | None:
     """Derive gen_ai.span.kind (design.md §4.3.1; priority
     AGENT>TOOL>STEP>LLM>WORKFLOW).
@@ -737,6 +761,11 @@ def _derive_agentarts_kind(name: str, attrs: Mapping[str, Any]) -> str | None:
     """
     if attrs.get(K_TRACE_ROOT) is True or attrs.get(K_RECORD_KIND) == "turn":
         return "AGENT"
+    if attrs.get(K_RECORD_KIND) == "agent":
+        # rail agent tier (task_iteration / invoke): a container below the run
+        # root, typed so the tree has no untyped node. It must not reach the
+        # AGENT branch, which consumes the root's cross-span aggregates.
+        return "WORKFLOW"
     if (
         K_TOOL_NAME in attrs
         or attrs.get(K_OPERATION_NAME) == "execute_tool"
@@ -799,7 +828,9 @@ def _rewrite_agent_span_name(name: str, attrs: Mapping[str, Any], kind: str | No
     return name
 
 
-def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> None:
+def _apply_agentarts(
+    span: ReadableSpan, name: str, attrs: dict[str, Any], *, legacy_root: bool = False
+) -> None:
     """Apply the AgentArts preset's derivations and built-in key-name
     fixes (mutates the projected clone in place)."""
     kind = attrs.get(K_SPAN_KIND) or _derive_agentarts_kind(name, attrs)
@@ -852,10 +883,10 @@ def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> No
         # right at root projection).
         _round_counter.release(trace_id)
     if kind == "AGENT" and K_AGENT_NAME not in attrs:
-        # Agent name falls back to openjiuwen.agent.mode; skipped when
-        # missing (can be supplied via Projection.attributes) — never
-        # guessed.
-        mode = attrs.get(K_AGENT_MODE)
+        # Agent name falls back to openjiuwen.agent.mode, then to the legacy
+        # opener's jiuwenswarm.mode; skipped when missing (can be supplied
+        # via Projection.attributes) — never guessed.
+        mode = attrs.get(K_AGENT_MODE) or attrs.get(K_JIUWENSWARM_MODE)
         if mode not in (None, ""):
             attrs[K_AGENT_NAME] = str(mode)
     if kind in ("AGENT", "LLM") and K_USAGE_TOTAL not in attrs:
@@ -890,11 +921,33 @@ def _apply_agentarts(span: ReadableSpan, name: str, attrs: dict[str, Any]) -> No
         candidate = attrs.pop(K_OJ_SPAN_OUTPUT, None)
         wrapped = _wrap_output_messages(candidate) if candidate is not None else None
         if wrapped is None and kind == "AGENT":
-            # span.output missing/unwrappable → fall back to the
-            # langfuse mirror (0.1.16 contract)
-            extracted = _extract_langfuse_output(attrs.get(K_LANGFUSE_OUTPUT))
-            if extracted is not None:
-                wrapped = _wrap_output_messages(extracted)
+            raw = attrs.get(K_LANGFUSE_OUTPUT)
+            if legacy_root:
+                # jiuwenswarm's own opener writes the final answer as plain
+                # text: wrap it whatever it looks like (a JSON-looking answer
+                # is still the answer, not a 0.1.16 dict wrapper).
+                if isinstance(raw, str) and raw.strip():
+                    wrapped = json.dumps(
+                        [
+                            {
+                                "role": "assistant",
+                                "parts": [{"type": "text", "content": raw.strip()}],
+                            }
+                        ],
+                        ensure_ascii=False,
+                    )
+            else:
+                # span.output missing/unwrappable → fall back to the
+                # langfuse mirror (0.1.16 contract)
+                extracted = _extract_langfuse_output(raw)
+                if extracted is not None:
+                    wrapped = _wrap_output_messages(extracted)
+                elif (
+                    isinstance(raw, str)
+                    and raw.strip()
+                    and not raw.strip().startswith("{")
+                ):
+                    wrapped = _wrap_output_messages(raw)
         if wrapped is None and kind == "AGENT":
             # ask_user interrupt: consume the question recorded from the
             # LLM span's tool_call; host output (paths above) wins.
@@ -1072,8 +1125,18 @@ def derive_agentarts(
     # recovery flag); OK registers recovery; None/UNSET (STEP
     # etc.) register nothing — a turn wrap-up after a tool failure
     # must not be misread as self-healing.
+    # jiuwenswarm's own opener stamps no root marker: decide AGENT here from
+    # the tracer scope (§4.3.1) and keep the root out of the child-failure
+    # registry below.
+    legacy_root = _is_legacy_root(span)
+    if legacy_root:
+        attrs.setdefault(K_SPAN_KIND, "AGENT")
+        attrs.setdefault(K_OPERATION_NAME, "invoke_agent")
+        session_id = attrs.get(K_SESSION_ID)
+        if session_id and K_CONVERSATION_ID not in attrs:
+            attrs[K_CONVERSATION_ID] = session_id
     span_status = span.status
-    if attrs.get(K_TRACE_ROOT) is not True and span_status is not None:
+    if not legacy_root and attrs.get(K_TRACE_ROOT) is not True and span_status is not None:
         code = span_status.status_code
         if code == StatusCode.ERROR or code == StatusCode.OK:
             _error_aggregator.record(
@@ -1081,7 +1144,7 @@ def derive_agentarts(
                 span.name,
                 is_error=code == StatusCode.ERROR,
             )
-    _apply_agentarts(span, span.name, attrs)
+    _apply_agentarts(span, span.name, attrs, legacy_root=legacy_root)
     # AGENT root status escalation (child failure propagation,
     # §4.3.9 plan B): child spans end and are projected first; the
     # root ends and is projected last. Terminal failure (no
