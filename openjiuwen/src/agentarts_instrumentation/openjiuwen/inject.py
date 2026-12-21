@@ -36,6 +36,11 @@ itself finishes importing
 host's import order is identical to before the probe was installed —
 zero side effects.
 
+Log correlation: once the host initializes observability, every record
+created through the global log record factory carries ``otel_trace_id``
+(the OTel trace id of the session's root span) and openjiuwen's own log
+sinks get a trailing column for it — see ``_enable_log_trace_lookup``.
+
 Uninstall: run ``agentarts-instrumentation-uninject`` (removes the .pth) — or delete
 ``agentarts_instrumentation_openjiuwen_inject.pth`` under site-packages
 manually — BEFORE ``pip uninstall`` of the package. The .pth content is
@@ -46,6 +51,7 @@ processes keep their in-memory exporter until they restart.
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -58,6 +64,7 @@ from agentarts_instrumentation.internal.credentials import (
     ENV_ENDPOINT,
     ENV_FILE,
     ENV_LABEL_PROJECT_ID,
+    ENV_LOG_TRACE_ID_ENABLE,
     ENV_METRIC_ENDPOINT,
     ENV_METRIC_PROM_ID,
     ENV_METRIC_TOKEN,
@@ -99,6 +106,12 @@ _TAG = "[agentarts-instrumentation-inject]"
 _EXT_SETUP_MODULE = "openjiuwen.extensions.observability.setup"
 _TEAMS_SETUP_MODULE = "openjiuwen.agent_teams.observability.setup"
 _TARGET_MODULES = (_EXT_SETUP_MODULE, _TEAMS_SETUP_MODULE)
+
+#: Host module holding the session → root span registry the log trace id
+#: is read from (resolved at host init time, never at .pth time).
+_SPAN_CONTEXT_MODULE = "openjiuwen.extensions.observability.span_context"
+#: Whether the log trace id injection already ran in this process.
+_LOG_TRACE_ENABLED = False
 
 #: Default AgentArts access gateway (cn-southwest-2; gRPC channel).
 _DEFAULT_ENDPOINT = DEFAULT_ENDPOINT
@@ -237,6 +250,135 @@ def _host_otlp_conflict(config: object) -> str | None:
     return None
 
 
+def _install_log_record_factory(span_context) -> None:
+    """Chain one layer onto the global log record factory: every record
+    created afterwards carries ``otel_trace_id`` — the OTel trace id of the
+    session's root span at record creation time, or "" when there is none.
+
+    ``span_context.get_root_span`` is read on every call because the host
+    re-binds it right after init (harness fallback). A failing lookup must
+    never break logging: it yields "" and one stderr line per process.
+    """
+    import logging
+
+    previous = logging.getLogRecordFactory()
+    warned: list[bool] = []
+
+    def factory(*args, **kwargs):
+        record = previous(*args, **kwargs)
+        try:
+            span = span_context.get_root_span()
+            ctx = span.get_span_context() if span is not None else None
+            record.otel_trace_id = (
+                format(ctx.trace_id, "032x") if ctx is not None and ctx.is_valid else ""
+            )
+        except Exception as exc:  # noqa: BLE001 - a failed lookup must not break logging
+            record.otel_trace_id = ""
+            if not warned:
+                warned.append(True)
+                print(f"{_TAG} log trace id lookup failed: {exc!r}", file=sys.stderr)
+        return record
+
+    logging.setLogRecordFactory(factory)
+
+
+def _formatter_with_trace(formatter):
+    """Return a copy of a plain ``%``-style ``logging.Formatter`` with the
+    trace id column appended; anything else (None, a subclass, ``{}``/``$``
+    style) is returned unchanged.
+
+    ``defaults`` renders records without the attribute — created before the
+    record factory was installed — as an empty column instead of failing.
+    """
+    import logging
+
+    if type(formatter) is not logging.Formatter:
+        return formatter
+    if type(formatter._style) is not logging.PercentStyle or not isinstance(formatter._fmt, str):
+        return formatter
+    defaults = {**(getattr(formatter._style, "_defaults", None) or {}), "otel_trace_id": ""}
+    if "otel_trace_id" in formatter._fmt:
+        return logging.Formatter(formatter._fmt, formatter.datefmt, defaults=defaults)
+    return logging.Formatter(
+        f"{formatter._fmt} | %(otel_trace_id)s", formatter.datefmt, defaults=defaults
+    )
+
+
+def _append_trace_to_log_formatters() -> None:
+    """Add the trace id column to DefaultLogger's own sinks: the formatters
+    of loggers already built and (by wrapping ``_get_formatter``) of every
+    logger built later. Handlers the user added are left alone."""
+    import logging
+
+    try:
+        base = "openjiuwen.core.common.logging"
+        default_impl = importlib.import_module(f"{base}.default.default_impl")
+        log_manager = importlib.import_module(f"{base}.manager").LogManager
+    except Exception as exc:  # noqa: BLE001 - injection failure must not block startup
+        print(f"{_TAG} log trace id column not added: {exc}", file=sys.stderr)
+        return
+
+    original = default_impl.DefaultLogger._get_formatter
+
+    def _get_formatter_with_trace(self):
+        return _formatter_with_trace(original(self))
+
+    default_impl.DefaultLogger._get_formatter = _get_formatter_with_trace
+
+    is_initialized = getattr(log_manager, "is_initialized", None)
+    if callable(is_initialized):
+        initialized = is_initialized()
+    else:
+        initialized = getattr(log_manager, "_initialized", False)
+    if not initialized:
+        return
+    queued_output = getattr(default_impl, "QueuedOutput", None)
+    for log in log_manager.get_all_loggers().values():
+        if not isinstance(log, default_impl.DefaultLogger):
+            continue
+        handlers = list(log.logger().handlers)
+        if queued_output is not None and any(isinstance(h, queued_output) for h in handlers):
+            # dev-stable: sinks live behind the queued output; other handlers are the user's.
+            sinks = [
+                s for h in handlers if isinstance(h, queued_output) for s in h.listener.handlers
+            ]
+        else:
+            # develop: sinks sit on the logger; own them only if they use the configured format.
+            fmt = original(log)._fmt
+            sinks = [
+                h
+                for h in handlers
+                if type(h.formatter) is logging.Formatter and h.formatter._fmt == fmt
+            ]
+        for sink in sinks:
+            sink.setFormatter(_formatter_with_trace(sink.formatter))
+
+
+def _enable_log_trace_lookup(settings: dict[str, str]) -> None:
+    """Stamp the OTel trace id of the session's root span onto log records
+    and show it as a trailing column on openjiuwen's own log sinks.
+
+    ``agentarts_log_trace_id_enable`` in *settings* turns the column off.
+    Idempotent and best-effort: any failure prints one line and leaves
+    logging as it was (no factory, no column).
+    """
+    global _LOG_TRACE_ENABLED
+    if _LOG_TRACE_ENABLED:
+        return
+    _LOG_TRACE_ENABLED = True
+    if settings.get(ENV_LOG_TRACE_ID_ENABLE, "").lower() in _DISABLED:
+        print(f"{_TAG} log trace id disabled by {ENV_LOG_TRACE_ID_ENABLE}", file=sys.stderr)
+        return
+    try:
+        span_context = importlib.import_module(_SPAN_CONTEXT_MODULE)
+        if not hasattr(span_context, "get_root_span"):
+            raise AttributeError(f"{_SPAN_CONTEXT_MODULE}.get_root_span")
+        _append_trace_to_log_formatters()
+        _install_log_record_factory(span_context)
+    except Exception as exc:  # noqa: BLE001 - injection failure must not block startup
+        print(f"{_TAG} log trace id not enabled: {exc}", file=sys.stderr)
+
+
 def main() -> bool:  # noqa: C901 - kept structurally identical to the examples version on purpose
     """Register the deferred injection hook; returns whether armed."""
     settings = _load_settings(default_env_file=_default_env_file())
@@ -345,6 +487,13 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
+            def _init_then_enable(config, **kwargs):
+                # Log correlation is independent of span export: enable it
+                # on every path that got through the host's init.
+                result = orig_init(config, **kwargs)
+                _enable_log_trace_lookup(settings)
+                return result
+
             # Host native OTLP already targets the AgentArts gateway:
             # stand down to avoid shipping the same span twice (see
             # _host_otlp_conflict docstring; warn once per process).
@@ -361,7 +510,7 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
                         f"switch the host exporter to file/console.",
                         file=sys.stderr,
                     )
-                return orig_init(config, **kwargs)
+                return _init_then_enable(config, **kwargs)
 
             provider = kwargs.get("tracer_provider_override")
             if (
@@ -371,7 +520,7 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
                 # Host-built provider: after orig succeeds, append the
                 # SDK processor (idempotent: dedupe by provider id, and
                 # skip when the main exporter is already this SDK).
-                result = orig_init(config, **kwargs)
+                result = _init_then_enable(config, **kwargs)
                 if id(provider) not in attached_providers:
                     attached_providers.add(id(provider))
                     sdk_exporter = _build_exporter()
@@ -380,7 +529,7 @@ def main() -> bool:  # noqa: C901 - kept structurally identical to the examples 
                 return result
             if kwargs.get("span_exporter_override") is None:
                 kwargs["span_exporter_override"] = _build_exporter()
-            return orig_init(config, **kwargs)
+            return _init_then_enable(config, **kwargs)
 
         return _init_with_agentarts
 

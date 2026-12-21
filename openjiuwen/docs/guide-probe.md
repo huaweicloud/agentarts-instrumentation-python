@@ -69,6 +69,8 @@ agentarts_env_file=/path/to/agentarts.env   # 文件里写上面这些 KEY=VALUE
 
 显式关闭开关：`agentarts_agentops_otel_agent_apm_enable=false` → 探针静默停用（凭证齐全也不注入）。
 
+只关闭日志里的 trace id（探针其余功能不受影响）：`agentarts_log_trace_id_enable=false` → 日志无 trace id 列，stderr 提示一行；默认开启。见 §5.1。
+
 **指标通道（可选）**——凭证四项配齐才启用，缺一或未配则只上报 trace（stderr 提示缺项）：
 
 ```ini
@@ -106,6 +108,23 @@ agentarts_project_id=<project_id>
 - **幂等**：宿主自建 TracerProvider 时，探针按 provider id 去重追加 processor；`span_exporter_override` 已有值时不覆盖。
 - **无害性**：无凭证进程静默跳过；包被卸载后残留 .pth 静默；注入任何失败只打一行 stderr，绝不阻塞宿主启动。
 - **延迟补丁**：探针在宿主 import 观测模块的瞬间打补丁，宿主 import 顺序与未装探针时完全一致（不会引发 fastmcp 半初始化类问题）。
+
+### 5.1 日志里的 OTel trace id
+
+宿主调用 `init_observability` 之后，openjiuwen 自己的日志（`LogManager` / `DefaultLogger` 写的各 `log_type` 文件与控制台）行尾会多一列 OTel trace id：
+
+```
+2026-12-10 17:32:07 | llm | default_trace_id | INFO | {...} | 4bf92f3577b34da6a3ce929d0e0e4736
+2026-12-10 17:32:07 | context_engine | default_trace_id | INFO | forked context processors activated, ... |
+```
+
+- **取值**：写日志那一刻，宿主"会话 → 根 span"注册表（`get_root_span()`）解析出的根 span 的 trace id，32 位小写十六进制。
+- **开关**：`agentarts_log_trace_id_enable` 取 `false` / `0` / `no` / `off` 时只关掉这一列，日志与未装探针时一致，stderr 打一行 `log trace id disabled by agentarts_log_trace_id_enable`；span 与指标照常上报。不设或其它值开启。
+- **空列**：没有存活的根 span（启动 / 收尾阶段、不在会话里）时为空。现有的第 3 列 `trace_id` 是宿主自己的 session id，探针不改它。
+- **多会话并发**：按写日志时的上下文各取各的；上下文里分辨不出是哪个会话、而进程里同时有多个存活 trace 时为空。这是 best-effort 的关联，不是严格的会话审计。
+- **范围**：只改 DefaultLogger 自己的 sink；用户 `add_handler` 加的 handler、jiuwenswarm 自己的日志（`agent_server.log` / `full.log` 等）、loguru backend 不会出现这一列。
+- **不生效的宿主**：没有 `openjiuwen.extensions.observability.span_context.get_root_span` 的版本（如 0.1.16 桌面冻结版）——探针只打一行 stderr，日志不变。
+- **与冲突让位无关**：standdown 时这一列照常出现。
 
 ## 6. 卸载与升级
 

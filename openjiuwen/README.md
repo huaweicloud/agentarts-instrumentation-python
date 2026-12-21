@@ -69,6 +69,7 @@ agentarts-instrumentation-inject
 | `agentarts_agent_name` | 调用链详情展示名（可选，写入 `gen_ai.agent.name`；不设时等于 `agent_resource_id`） |
 | `agentarts_agentops_apm_exporter_endpoint` | 接入网关（可选，默认 cn-southwest-2） |
 | `agentarts_agentops_otel_agent_apm_enable` | 显式 `false/0/off` 关闭上报 |
+| `agentarts_log_trace_id_enable` | 显式 `false/0/no/off` 关闭日志里的 trace id 列（默认开启；只影响探针形态的日志，不影响上报） |
 | `agentarts_agentops_aom_exporter_endpoint` | 指标接入地址（可选；与下面各项配齐才启用指标上报） |
 | `agentarts_agentops_aom_access_code` | 指标上报鉴权码（接入信息里的 `aom_access_code`） |
 | `agentarts_agentops_aom_prometheus_id` | Prometheus 实例 ID（接入信息里的 `aom_prom_id`） |
