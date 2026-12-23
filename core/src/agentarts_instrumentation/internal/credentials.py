@@ -42,7 +42,7 @@ ENV_AOM_ENABLE = "agentarts_agentops_otel_agent_aom_enable"
 #: Source of the optional ``agentarts_project_id`` metric label. A different
 #: variable from the lowercase access one above (the header's projectid), so
 #: it is matched by exact name only.
-ENV_LABEL_PROJECT_ID = "AGENTARTS_PROJECT_ID"
+ENV_LABEL_PROJECT_ID = "AGENTARTS_AGENT_PROJECT_ID"
 #: AgentArts dimension variables (set on the agent sandbox; written to spans
 #: under agentarts.* keys). Exact names only: case folding would let the
 #: lowercase access variables above leak into the dimensions.
