@@ -78,13 +78,13 @@ agentarts_agentops_aom_exporter_endpoint=https://aom-access.cn-southwest-2.myhua
 agentarts_agentops_aom_access_code=<aom_access_code>
 agentarts_agentops_aom_prometheus_id=<aom_prom_id>
 agentarts_project_id=<project_id>
-# 可选 label：AGENTARTS_PROJECT_ID=<project_id>
+# 可选 label：AGENTARTS_AGENT_PROJECT_ID=<project_id>
 # 显式关闭指标：agentarts_agentops_otel_agent_aom_enable=false
 ```
 
 指标寄生在 trace 导出链路上（投影成功的 span 派生指标），不需要额外埋点；7 个指标全部是窗口 Gauge，
 每个采集周期（`export_interval_ms`，默认 60 秒）一个值。公共 label `resource_id` / `resource_type` /
-`probe_version` 由探针配置给出，`agentarts_project_id` 取自环境变量 `AGENTARTS_PROJECT_ID`（可选），
+`probe_version` 由探针配置给出，`agentarts_project_id` 取自环境变量 `AGENTARTS_AGENT_PROJECT_ID`（可选），
 `user_id` / `conversation_id` 取自 span。
 机制见 design.md §4.7，指标与 label 见 agentarts-semantics.md §4.3.10。
 
@@ -93,7 +93,7 @@ agentarts_project_id=<project_id>
 | 变量 | span 属性 |
 |---|---|
 | `AGENT_VERSION` | `agentarts.agent.version` |
-| `AGENTARTS_PROJECT_ID` | `agentarts.project.id` |
+| `AGENTARTS_AGENT_PROJECT_ID` | `agentarts.project.id` |
 | `AGENTARTS_WORKSPACE_ID` | `agentarts.workspace.id` |
 | `AGENTARTS_USER_ID` | `agentarts.user.id` |
 | `AGENTARTS_CHANNEL_ID` | `agentarts.channel.id` |

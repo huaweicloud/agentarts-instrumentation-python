@@ -58,8 +58,8 @@ def main() -> None:
         "resource_type": "agent",
         "probe_version": agentarts_instrumentation.openjiuwen.__version__,
     }
-    if _env("AGENTARTS_PROJECT_ID"):
-        labels["agentarts_project_id"] = _env("AGENTARTS_PROJECT_ID")
+    if _env("AGENTARTS_AGENT_PROJECT_ID"):
+        labels["agentarts_project_id"] = _env("AGENTARTS_AGENT_PROJECT_ID")
     metrics = None
     if endpoint and access_code and project_id and prom_id:
         metrics = MetricsConfig(

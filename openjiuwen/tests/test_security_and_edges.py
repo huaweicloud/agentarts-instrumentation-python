@@ -756,7 +756,7 @@ def test_r3b_failure_retried_then_dropped(make_span):
 
 
 def test_project_id_label_variable_is_case_sensitive(tmp_path, monkeypatch):
-    """AGENTARTS_PROJECT_ID is the label source and is matched exactly; the
+    """AGENTARTS_AGENT_PROJECT_ID is the label source and is matched exactly; the
     lowercase access variable (the header's projectid) does not fill it."""
     env_file = tmp_path / "agentarts.env"
     env_file.write_text("agentarts_project_id=header-project\n", encoding="utf-8")
@@ -768,7 +768,7 @@ def test_project_id_label_variable_is_case_sensitive(tmp_path, monkeypatch):
     assert ENV_LABEL_PROJECT_ID not in settings
 
     env_file.write_text(
-        "agentarts_project_id=header-project\nAGENTARTS_PROJECT_ID=label-project\n",
+        "agentarts_project_id=header-project\nAGENTARTS_AGENT_PROJECT_ID=label-project\n",
         encoding="utf-8",
     )
     settings = _load_settings()

@@ -328,7 +328,7 @@ def build_exporter(config: ExporterConfig) -> SpanExporter:
   `export_interval_ms` / `export_timeout_ms`）经 `ExporterConfig.metrics` 传入；trace 走
   APM、指标走 AOM，端点、token、header 都不同。`metrics=None` 时 trace 链路行为完全不变。
   必填常量 label（`resource_id` / `resource_type` / `probe_version`）缺任一 → 构造期 `ValueError`；
-  `agentarts_project_id` 可选（探针读 `AGENTARTS_PROJECT_ID`）；`user_id` / `conversation_id` 由派生从每个 span 读。
+  `agentarts_project_id` 可选（探针读 `AGENTARTS_AGENT_PROJECT_ID`）；`user_id` / `conversation_id` 由派生从每个 span 读。
 - **接入事实（实测 2026-12-15，cn-southwest-2）**：指标接入主机
   `aom-access.<region>.myhuaweicloud.com`（gRPC over TLS；HTTP `/v1/metrics` 也通）；header
   `authorization: Bearer <aom_access_code>`、`projectid`、`promid`，gRPC 下键必须小写。接入变量名

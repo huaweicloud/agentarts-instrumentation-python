@@ -49,7 +49,7 @@ AgentArts 维度（环境变量供给，注入每个 span；变量名精确匹�
 | 环境变量 | span 属性 |
 |---|---|
 | `AGENT_VERSION` | `agentarts.agent.version` |
-| `AGENTARTS_PROJECT_ID` | `agentarts.project.id` |
+| `AGENTARTS_AGENT_PROJECT_ID` | `agentarts.project.id` |
 | `AGENTARTS_WORKSPACE_ID` | `agentarts.workspace.id` |
 | `AGENTARTS_USER_ID` | `agentarts.user.id` |
 | `AGENTARTS_CHANNEL_ID` | `agentarts.channel.id` |
@@ -202,7 +202,7 @@ ERROR"；实测（trace c2acd7**[已脱敏]**：web_search 失败 → fetch_webp
 指标与告警统计设计》（2026-12-17 版）。
 
 公共 label（每个数据点都带）：`resource_id`、`resource_type`、`probe_version` 必填，来自
-`MetricsConfig.attributes`；`agentarts_project_id` 可选（探针读环境变量 `AGENTARTS_PROJECT_ID`，
+`MetricsConfig.attributes`；`agentarts_project_id` 可选（探针读环境变量 `AGENTARTS_AGENT_PROJECT_ID`，
 变量名精确匹配）；`user_id`、`conversation_id` 每 span 读
 （`gen_ai.user.id` / `gen_ai.conversation.id`），取不到写 `other` 并各告警一次。
 

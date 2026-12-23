@@ -90,7 +90,7 @@ def test_dimensions_land_on_an_exported_span(make_span):
 
 
 def test_folded_scan_skips_exact_key_names():
-    source = {"AGENTARTS_USER_ID": "u1", "AGENTARTS_PROJECT_ID": "p1"}
+    source = {"AGENTARTS_USER_ID": "u1", "AGENTARTS_AGENT_PROJECT_ID": "p1"}
     assert _lookup(source, inj.ENV_USER_ID, _EXACT_KEYS) == ""
     assert _lookup(source, inj.ENV_PROJECT_ID, _EXACT_KEYS) == ""
     # other spellings of the legacy name still match
