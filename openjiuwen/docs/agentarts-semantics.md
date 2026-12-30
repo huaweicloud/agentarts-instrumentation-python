@@ -122,6 +122,8 @@ openjiuwen 场景中，skill 加载/使用表现为**读取 `SKILL.md` 或 skill
 | `langfuse.observation.output`（0.1.16 契约） | run span 无 span.output 时，从其 dict 包装提取 AGENT 最终答案（`_extract_langfuse_output`）。**实测到两种宿主写入形态**（均非严格 JSON；经捕获的调试输出确认）：形态 A，双引号 + 裸换行控制字符（f-string 拼接产物）→ `json.loads(strict=False)`；形态 B，**单引号 Python dict repr**（`str(dict)` 产物，换行是字面 `\n` 转义序列）→ JSON 必然失败；用 `ast.literal_eval` 兜底（无代码执行风险）。两级解析都失败则按缺失处理——绝不写脏值。另实测：宿主偶尔直接写 `gen_ai.output.messages`（带自己的 `finish_reason`，含裸换行）——已有值不覆盖，直通 |
 | `openjiuwen.gen_ai.response.time_to_first_token_ms`（0.1.20）/ `gen_ai.response.time_to_first_token_ms`（0.1.16 无前缀键，命名空间裁剪不可达） | rename 源 → `gen_ai.response.time_to_first_token`（float → int 取整）；无前缀键同时列入 `AGENTARTS_DROP_ATTRS`，兜住两代键共存时的 rename 跳过残留 |
 
+**恢复回合的 turn 输入**（2026-12-30）：用户回答选项卡（ask_user 中断）后，turn 输入是宿主 `InteractiveInput` 的 repr：`user_inputs={} raw_inputs=None interrupt_answers={'intr_…': {'answers': {问题: 答案}}}`。`_unwrap_input`（`openjiuwen.span.input` 和 `_extract_turn_input` 共用）遇到以 `user_inputs={} raw_inputs=None interrupt_answers=` 开头、后面能 `ast.literal_eval` 成字典、且每个值都是 `{'answers': {…}}` 的文本时，只取问答（合并后的 `answers` 字典的 repr 去掉大括号）；其它形状原样。
+
 **整命名空间裁剪清单**（`AGENTARTS_DROP_ATTRS`，`*` 前缀通配）：
 
 | 命名空间 | 理由 |
