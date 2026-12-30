@@ -407,6 +407,36 @@ def test_agentarts_error_propagation_bounded(make_span):
     assert latest == [f"span-{_error_aggregator._capacity + 1}", False]
 
 
+def test_agentarts_turn_root_ok_does_not_mask_child_error(make_span):
+    """A turn root span without openjiuwen.trace.root carrying Status.OK
+    must not register itself as a child recovery span before status escalation."""
+    project_span(_failed_tool(make_span), Projection(preset="agentarts"))
+    turn_root = make_span(
+        "agent.turn.1",
+        attributes={"openjiuwen.trajectory.record.kind": "turn"},
+        span_id=_ROOT_SPAN_ID,
+        status=Status(StatusCode.OK),
+    )
+    out = project_span(turn_root, Projection(preset="agentarts"))
+    assert out.status.status_code == StatusCode.ERROR
+    assert out.status.description == "child span failed: execute_tool shell"
+
+
+def test_agentarts_agent_kind_root_ok_does_not_mask_child_error(make_span):
+    """A root span already tagged gen_ai.span.kind=AGENT with Status.OK must
+    not register itself as recovery."""
+    project_span(_failed_tool(make_span), Projection(preset="agentarts"))
+    agent_root = make_span(
+        "agent.custom.root",
+        attributes={"gen_ai.span.kind": "AGENT"},
+        span_id=_ROOT_SPAN_ID,
+        status=Status(StatusCode.OK),
+    )
+    out = project_span(agent_root, Projection(preset="agentarts"))
+    assert out.status.status_code == StatusCode.ERROR
+    assert out.status.description == "child span failed: execute_tool shell"
+
+
 def test_agentarts_tool_kind(make_span):
     span = make_span("execute_tool calculator", attributes={"gen_ai.tool.name": "calculator"})
     out = project_span(span, Projection(preset="agentarts"))

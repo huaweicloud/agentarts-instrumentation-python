@@ -1073,7 +1073,12 @@ def derive_agentarts(
     # etc.) register nothing — a turn wrap-up after a tool failure
     # must not be misread as self-healing.
     span_status = span.status
-    if attrs.get(K_TRACE_ROOT) is not True and span_status is not None:
+    is_agent_root = (
+        attrs.get(K_TRACE_ROOT) is True
+        or attrs.get(K_RECORD_KIND) == "turn"
+        or attrs.get(K_SPAN_KIND) == "AGENT"
+    )
+    if not is_agent_root and span_status is not None:
         code = span_status.status_code
         if code == StatusCode.ERROR or code == StatusCode.OK:
             _error_aggregator.record(
