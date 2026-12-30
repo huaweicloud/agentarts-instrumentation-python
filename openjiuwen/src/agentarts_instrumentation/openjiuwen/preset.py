@@ -665,7 +665,7 @@ def _extract_turn_input(raw: Any) -> str | None:
         )
         if content is None:
             continue
-        content = _unwrap_host_envelope(content)
+        content = _unwrap_input(content)
         return json.dumps(
             [{"role": "user", "parts": [{"type": "text", "content": content}]}],
             ensure_ascii=False,
@@ -723,6 +723,46 @@ def _unwrap_host_envelope(content: Any) -> Any:
     ):
         return payload["content"]
     return content
+
+
+#: ``str(InteractiveInput)`` of a resumed ask_user turn: every field empty
+#: except the answers (spec-interrupt-answers-input.md).
+_INTERRUPT_ANSWERS_PREFIX = "user_inputs={} raw_inputs=None interrupt_answers="
+
+
+def _unwrap_interrupt_answers(content: Any) -> str | None:
+    """Unwrap a resumed ask_user turn's ``InteractiveInput`` repr to its
+    questions and answers.
+
+    The host stores ``str(InteractiveInput)`` as the turn input when the user
+    answers an option card; the user's words are the ``answers`` maps. Returns
+    None unless the repr has exactly that shape, so other interrupt kinds
+    (permission, client tool) and a changed repr stay verbatim.
+    """
+    if not isinstance(content, str) or not content.startswith(_INTERRUPT_ANSWERS_PREFIX):
+        return None
+    try:
+        by_id = ast.literal_eval(content[len(_INTERRUPT_ANSWERS_PREFIX) :])
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(by_id, Mapping) or not by_id:
+        return None
+    answers: dict = {}
+    for value in by_id.values():
+        if not isinstance(value, Mapping) or not isinstance(value.get("answers"), Mapping):
+            return None
+        answers.update(value["answers"])
+    if not answers:
+        return None
+    return str(answers)[1:-1]
+
+
+def _unwrap_input(raw: Any) -> Any:
+    """Host turn input → the user's words: a resumed ask_user turn's answers
+    (spec-interrupt-answers-input.md) or the user-input envelope's content
+    (spec-team-trace §12); anything else unchanged."""
+    answers = _unwrap_interrupt_answers(raw)
+    return _unwrap_host_envelope(raw) if answers is None else answers
 
 
 def _wrap_messages(raw: Any, role: str) -> str | None:
@@ -1099,7 +1139,7 @@ def _apply_agentarts(
         # user), with a host envelope unwrapped to its content (§12). A
         # Team agent span takes its subtree's first LLM input instead
         # (D7) and only falls back to this in the AGENT branch.
-        wrapped_input = _wrap_messages(_unwrap_host_envelope(attrs.get(K_OJ_SPAN_INPUT)), "user")
+        wrapped_input = _wrap_messages(_unwrap_input(attrs.get(K_OJ_SPAN_INPUT)), "user")
         if wrapped_input is not None:
             attrs[K_INPUT_MESSAGES] = wrapped_input
     trace_id = span.get_span_context().trace_id
@@ -1128,7 +1168,7 @@ def _apply_agentarts(
                     attrs[K_INPUT_MESSAGES] = turn_input
                 else:
                     wrapped_input = _wrap_messages(
-                        _unwrap_host_envelope(attrs.get(K_OJ_SPAN_INPUT)), "user"
+                        _unwrap_input(attrs.get(K_OJ_SPAN_INPUT)), "user"
                     )
                     if wrapped_input is not None:
                         attrs[K_INPUT_MESSAGES] = wrapped_input
